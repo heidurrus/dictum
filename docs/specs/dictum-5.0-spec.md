@@ -387,10 +387,16 @@ needs a fake ASR mode that emits scripted segments).
 
 ### C5. Материалы: knowledge library
 
+Материалы is the project's one library (5.0.10): everything the project knows, in one list, and every row opens.
+It lists meetings (their recap and notes, opening the meeting), notes (pasted text, each meeting's notes as
+"Заметки · <встреча>" opening its Заметки, and one "Шёпоты" row of the project's whispers opening Шепнуть), files
+and links; the sub-header counts them by kind. The list is the default view; the graph is an alternative that needs
+the index model and something indexed, and never replaces the list with an empty pane.
+
 [P] `#library`: headline + search + "Добавить"; left column kinds Все материалы · Файлы · Ссылки ·
-Заметки with counts, Метки with colour dots and counts, "Создать метку" → inline form "Название" +
+Заметки · Встречи with counts, Метки with colour dots and counts, "Создать метку" → inline form "Название" +
 "Создать и назначить" with the hint; middle card: add row (Файлы · Ссылка · Вставить текст ·
-Импорт папки) and the view switch **Граф · Список · Плитка** (graph is the default); list columns
+Импорт папки) and the view switch **Граф · Список · Плитка** (the list is the default since 5.0.10); list columns
 Имя (type badge) · Метки · Изменён · Размер · Контекст (checkbox); grid cards with label chips and
 "В контексте ИИ"; graph with nodes coloured by first label, edges by similarity, selected node
 with its edges highlighted, +/−/centre buttons, legend; drop zone text; right panel: title, type ·

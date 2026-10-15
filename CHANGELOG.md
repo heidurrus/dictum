@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.0.10 (2026-10-15)
+
+- **The Library is one list of everything the project knows, and every row opens.** It opens in the list (the graph and tiles are still a click away). Double-click a row, press Enter on it, or click its title or the arrow that appears on hover: a meeting opens its page, a meeting's notes open the meeting at its notes, your whispers open Whisper, a file or a pasted text opens itself. The panel's main button does the same.
+- **Notes means all your notes.** The Notes kind lists the notes you took in meetings ("Notes · <meeting>", with a pencil badge, dated by the last save), one "Whispers" row with your project's whispers, and pasted text, newest first. In All materials a meeting with notes shows a small pencil.
+- **A meeting's panel shows its recap and its notes**, with "Make a recap" when there is none yet and "Open notes" or "Write" to jump to the notes. The Whispers row shows the latest five whispers and "Open Whisper".
+- **Notes are searched by meaning.** A meeting's text in the library is its recap and then its notes (the transcript only when both are empty), so notes get labels, join the graph and are found by Ask, which cites a hit in the notes as "Meeting notes" and opens them. Notes saves are indexed about twenty seconds after you stop typing.
+- **Meetings added to the Library are indexed.** The first time a project's Library is opened after an update, anything not yet indexed is indexed, so the graph and "Similar materials" include them.
+- The graph is never empty for nothing: without the index model, or before anything is indexed, the list stays with a banner saying why. The page header counts what is there ("3 meetings · 2 notes · 4 files"), and each empty kind says where its things come from.
+- The Library still never deletes a meeting, its notes or your whispers.
+
 ## 5.0.9 (2026-10-15)
 
 - **Meetings live in the Library too.** Every meeting that has been transcribed appears in Материалы under a new "Meetings" kind, with a microphone badge, its date and length, labels and the "in AI context" switch. Its panel shows the recap (or the start of the transcript while there is none), similar materials and the requirements that quote it, and "Open meeting" takes you to it. Meetings already in your projects are added the first time the app opens; nothing in them is changed. A meeting is still deleted from Meetings, not from the Library.
