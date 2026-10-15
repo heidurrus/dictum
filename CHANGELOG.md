@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.9 (2026-10-15)
+
+- **Meetings live in the Library too.** Every meeting that has been transcribed appears in Материалы under a new "Meetings" kind, with a microphone badge, its date and length, labels and the "in AI context" switch. Its panel shows the recap (or the start of the transcript while there is none), similar materials and the requirements that quote it, and "Open meeting" takes you to it. Meetings already in your projects are added the first time the app opens; nothing in them is changed. A meeting is still deleted from Meetings, not from the Library.
+- **Recaps are indexed.** A meeting's newest recap is embedded by the local index like any other material, so it gets labels by meaning, joins the graph and shows up in "Similar materials"; a new recap is indexed again after it is written.
+- **Ask: one source per meeting, and the context switch covers meetings.** A hit on a meeting's recap and hits on its transcript become one source that opens the meeting, at its best score. A meeting switched out of the AI context is left out of "only materials in context", recap and transcript alike.
+- The meeting page shows the meeting's labels under its title, and its ⋯ menu has "Show in Library".
+
 ## 5.0.8 (2026-10-15)
 
 - **"Transcribe" asks for the language.** The Transcribe button on a recorded meeting (on the meeting page and in the Meetings panel) opens a menu with Russian and Multilingual, each with its model; the project's default is ticked. The pick applies to that meeting only.
