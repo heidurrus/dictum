@@ -158,7 +158,7 @@
         {:else if app.route.name === "skills"}
           <Skills />
         {:else if app.route.name === "transcript"}
-          {#key app.route.id}<Meeting id={app.route.id} autoSummarize={app.route.summarize} focusSeg={app.route.seg} />{/key}
+          {#key app.route.id}<Meeting id={app.route.id} autoSummarize={app.route.summarize} focusSeg={app.route.seg} focusNotes={app.route.notes} />{/key}
         {:else if app.route.name === "settings"}
           <Settings />
         {:else if app.route.name === "library"}

@@ -36,6 +36,7 @@ depends on an unmerged one.
 | 21 | Meeting language instead of a model picker: Russian / Multilingual per project, overridable per meeting; Settings → Models keeps the expert choice | C2, C9 | 5.0.5 | merged |
 | 22 | Audio devices re-read before a recording starts (whisper errors after AirPods/iPhone/Teams changed the list); app log file | C2, C7 | 5.0.5 | merged |
 | 23 | Meetings in Материалы: a transcribed meeting is a material (recap indexed, labels, graph, related, in-context); Ask merges recap and transcript hits | C5, C6 | 5.0.9 | merged |
+| 24 | Материалы rethought: list by default, every row opens, Заметки = meeting notes + whispers + pasted text, meeting text = recap + notes, index pass after back-fill | C5, C6 | 5.0.10 | ready |
 
 ## Log
 

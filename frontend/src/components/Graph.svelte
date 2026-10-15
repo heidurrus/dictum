@@ -1,11 +1,12 @@
 <script>
   // The materials graph (spec 5.0 C5; prototype-v5 graphView() and layout()): materials as nodes coloured by their
   // first label, edges between materials that are similar in meaning (GET /api/projects/<id>/materials/graph).
-  // The selected node and its edges are highlighted; a click selects the material. +/− zoom, the third button centres.
+  // The selected node and its edges are highlighted; a click selects the material, a double-click or Enter opens it
+  // (5.0.10). +/− zoom, the third button centres.
   import Icon from "./Icon.svelte";
   import { t } from "../lib/state.svelte.js";
 
-  let { nodes = [], edges = [], selected = null, truncated = false, onselect } = $props();
+  let { nodes = [], edges = [], selected = null, truncated = false, onselect, onopen } = $props();
   let zoom = $state(1);
 
   const W = 600, H = 460, NONE = "#5F6368";
@@ -36,7 +37,10 @@
   const legend = $derived([...new Map(nodes.filter(n => n.label).map(n => [n.label, n.color])).entries()]);
   const short = s => (s.length > 26 ? s.slice(0, 25) + "…" : s);
   const badge = n => (n.ext || "txt").toUpperCase().slice(0, 3);
-  function key(e, id) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onselect?.(id); } }
+  function key(e, id) {
+    if (e.key === "Enter" && onopen) { e.preventDefault(); onopen(id); }
+    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onselect?.(id); }
+  }
 </script>
 
 <div class="graph">
@@ -47,9 +51,10 @@
     {/each}
     {#each nodes as n (n.id)}
       <g class="gnode" class:on={n.id === selected} data-id={n.id} transform="translate({at[n.id].x},{at[n.id].y})" role="button" tabindex="0"
-         aria-label={n.title} aria-pressed={n.id === selected} onclick={() => onselect?.(n.id)} onkeydown={e => key(e, n.id)}>
+         aria-label={n.title} aria-pressed={n.id === selected} onclick={() => onselect?.(n.id)} ondblclick={() => onopen?.(n.id)} onkeydown={e => key(e, n.id)}>
         <circle r={n.id === selected ? 20 : 16} fill={n.color || NONE} />
         {#if n.kind === "meeting"}<g class="mic" transform="translate(-7,-7)"><Icon name="mic" size={14} /></g>
+        {:else if n.ext === "whispers"}<g class="mic" transform="translate(-7,-7)"><Icon name="wave" size={14} /></g>
         {:else}<text class="k">{badge(n)}</text>{/if}
         <text y="34" text-anchor="middle">{short(n.title)}</text>
       </g>

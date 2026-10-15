@@ -44,8 +44,14 @@ WHISPER_FILTERS = ("all", "open", "task", "note", "remind", "idea")
 WHISPER_SOURCE_TITLE = "Шепнуть"
 # "meeting" (5.0.9): every meeting that reached "ready" is also a material, so it is labelled, joins the graph and
 # "Похожие материалы", and its recap is searched by meaning. It is made by the store, never added or deleted by hand.
+# 5.0.10: Заметки lists every note of the project: pasted text (kind "note"), the notes of each meeting (the meeting's
+# own row, shown as its notes) and the project's whispers (the hidden Шепнуть source, kind "note", shown as "whispers").
 MATERIAL_KINDS = ("file", "url", "note", "meeting")
-MEETING_TEXT_CHARS = 12000       # a meeting's material text: its recap, else the start of its transcript
+# A meeting's material text: its recap, then its notes; the start of its transcript when both are empty. The project's
+# whispers row carries its whispers, newest first. Both are capped at this many characters.
+MEETING_TEXT_CHARS = 12000
+NOTES_PREVIEW_CHARS = 300        # a meeting's notes as a list row previews them
+WHISPERS_LATEST = 5              # the whispers the Шёпоты row's panel lists
 # The label palette (prototype-v5 LABELS): a new label takes the next colour, then the palette repeats.
 LABEL_COLORS = ("#0B57D0", "#5B45C9", "#0A6D66", "#B0471B", "#9A3A9E", "#1E8E3E", "#6A5A36", "#8F5200")
 SNIPPET_OPEN, SNIPPET_CLOSE = "\x02", "\x03"     # around the matched words in search snippets
@@ -207,6 +213,7 @@ class Store:
         with self._conn() as c:
             c.executescript(SCHEMA)
             self._migrate(c)
+            self._whisper_materials(c, *self._stamp())   # 5.0.10: a project with whispers has its Шёпоты row
             c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
 
     @staticmethod
@@ -279,6 +286,24 @@ class Store:
                       AND s.kind IN ({','.join('?' * len(MEETING_SOURCE_KINDS))}) {where}
                       AND NOT EXISTS (SELECT 1 FROM materials m WHERE m.source_id = s.id)""",
                   (*MEETING_SOURCE_KINDS, *args))
+
+    @staticmethod
+    def _whisper_materials(c, now, by, project_id=None, ensure=False):
+        """The Шёпоты row (5.0.10): a project with live whispers gets its hidden Шепнуть source (kind "note") if it has
+        none (`ensure`: whether or not it has whispers), and every live hidden source gets its `materials` row (kind
+        "note", in context). Idempotent; never touches a whisper, a line or an audio file."""
+        only, args = ("AND p.id = ?", [project_id]) if project_id else ("", [])
+        have = "EXISTS (SELECT 1 FROM whispers w WHERE w.project_id = p.id AND w.deleted_at IS NULL)"
+        for r in c.execute(f"""SELECT p.id FROM projects p WHERE {'1 = 1' if ensure else have} {only}
+                               AND NOT EXISTS (SELECT 1 FROM sources s WHERE s.project_id = p.id AND s.kind = 'note'
+                                               AND s.deleted_at IS NULL)""", args).fetchall():
+            c.execute("""INSERT INTO sources (id, project_id, kind, title, status, created_at, created_by, updated_at,
+                         updated_by) VALUES (?,?,'note',?,'ready',?,?,?,?)""",
+                      (str(uuid.uuid4()), r["id"], WHISPER_SOURCE_TITLE, now, by, now, by))
+        c.execute(f"""INSERT INTO materials (source_id, material_kind, in_context)
+                      SELECT s.id, 'note', 1 FROM sources s WHERE s.kind = 'note' AND s.deleted_at IS NULL
+                      {only.replace('p.id', 's.project_id')}
+                      AND NOT EXISTS (SELECT 1 FROM materials m WHERE m.source_id = s.id)""", args)
 
     # ── plumbing ─────────────────────────────────────────────────────────────
     @contextmanager
@@ -1010,7 +1035,18 @@ class Store:
                       # a meeting whose source has no text (an older import): its final lines
                       "(SELECT group_concat(g.text, char(10)) FROM (SELECT text FROM segments WHERE source_id = s.id "
                       "AND provisional = 0 AND m.material_kind = 'meeting' AND COALESCE(s.text, '') = '' ORDER BY idx) g) "
-                      "AS lines")
+                      "AS lines, "
+                      # when a meeting's notes were last saved (5.0.10): the notes' newest audit entry
+                      "(SELECT MAX(a.at) FROM audit_log a WHERE m.material_kind = 'meeting' AND a.entity = 'source' "
+                      "AND a.entity_id = s.id AND a.action IN ('notes', 'notes_append')) AS notes_at, "
+                      # the Шёпоты row (5.0.10): the project's live whispers, newest first, one per line
+                      "(SELECT COUNT(*) FROM whispers w WHERE s.kind = 'note' AND w.project_id = s.project_id "
+                      "AND w.deleted_at IS NULL) AS whisper_count, "
+                      "(SELECT MAX(w.created_at) FROM whispers w WHERE s.kind = 'note' AND w.project_id = s.project_id "
+                      "AND w.deleted_at IS NULL) AS whispers_at, "
+                      "(SELECT group_concat(x, char(10)) FROM (SELECT replace(CASE WHEN w.text = w.title THEN w.title "
+                      "ELSE w.title || ' — ' || w.text END, char(10), ' ') AS x FROM whispers w WHERE s.kind = 'note' "
+                      "AND w.project_id = s.project_id AND w.deleted_at IS NULL ORDER BY w.created_at DESC)) AS whispers")
     PREVIEW_CHARS = 1200             # the text shown in the details panel
 
     @staticmethod
@@ -1025,15 +1061,50 @@ class Store:
         return (import_format or "txt").lower()
 
     @staticmethod
-    def _material_text(r):
-        """(text, which) of a material row: a meeting carries its newest recap, else the start of its transcript
-        (MEETING_TEXT_CHARS at most); any other material its own text."""
-        if r["material_kind"] != "meeting":
-            return r["text"] or "", None
-        recap = (r["recap"] or "").strip()
-        if recap:
-            return recap[:MEETING_TEXT_CHARS], "recap"
-        return (r["text"] or r["lines"] or "").strip()[:MEETING_TEXT_CHARS], "transcript"
+    def _shown_as(r):
+        """What a row is: file | url | note (pasted text) | whispers (the Шепнуть source) | recap (a meeting)."""
+        if r["material_kind"] == "meeting":
+            return "recap"
+        if r["material_kind"] == "note" and r["kind"] == "note":
+            return "whispers"
+        return r["material_kind"]
+
+    @classmethod
+    def _material_parts(cls, r):
+        """[(part, text)] of a material row, MEETING_TEXT_CHARS at most for a meeting or the whispers: a meeting
+        carries its newest recap, then its notes ("recap", "notes"), else the start of its transcript ("transcript");
+        the Шёпоты row its whispers; any other material its own text. The index chunks each part on its own, so a
+        chunk is either recap or notes (Спросить cites a notes chunk on the meeting's Заметки)."""
+        shown = cls._shown_as(r)
+        if shown == "whispers":
+            text = (r["whispers"] or "").strip()[:MEETING_TEXT_CHARS]
+            return [("whispers", text)] if text else []
+        if shown != "recap":
+            return [("text", r["text"] or "")]
+        parts, room = [], MEETING_TEXT_CHARS
+        for part, text in (("recap", r["recap"]), ("notes", r["notes"])):
+            text = (text or "").strip()[:room]
+            if text:
+                parts.append((part, text))
+                room -= len(text)
+            if room <= 0:
+                break
+        if not parts:
+            text = (r["text"] or r["lines"] or "").strip()[:MEETING_TEXT_CHARS]
+            parts = [("transcript", text)] if text else []
+        return parts
+
+    @classmethod
+    def _material_text(cls, r):
+        """(text, which) of a material row: the parts joined by a blank line; `which` says what a meeting's text is
+        (recap | notes | recap_notes | transcript), None for any other material."""
+        parts = cls._material_parts(r)
+        text = "\n\n".join(t for _p, t in parts)
+        if cls._shown_as(r) != "recap":
+            return text, None
+        names = [p for p, _t in parts]
+        which = "recap_notes" if names == ["recap", "notes"] else (names[0] if names else "transcript")
+        return text, which
 
     def material_dir(self, project_id):
         """Where imported files are copied: <data>/library/<project>/materials/."""
@@ -1108,9 +1179,21 @@ class Store:
         m["ext"] = self.material_ext(m["material_kind"], m["import_format"])
         m["chars"] = r["chars"] or 0
         m["labels"] = labels
+        m["shown_as"] = self._shown_as(r)
         if m["material_kind"] == "meeting":
             text, m["text_from"] = self._material_text(r)
             m["chars"] = m["size"] = len(text)
+            notes = (r["notes"] or "").strip()
+            m["has_notes"] = bool(notes)
+            m["notes_preview"] = notes[:NOTES_PREVIEW_CHARS]
+            m["notes_at"] = (r["notes_at"] or r["updated_at"]) if notes else None
+        elif m["shown_as"] == "whispers":
+            text = self._material_text(r)[0]
+            m["chars"] = m["size"] = len(text)
+            m["ext"] = "whispers"
+            m["whisper_count"] = r["whisper_count"] or 0
+            m["whispers_at"] = r["whispers_at"]
+            m["whispers_latest"] = (r["whispers"] or "").split("\n")[:WHISPERS_LATEST] if r["whispers"] else []
         return m
 
     def get_material(self, source_id, include_deleted=False):
@@ -1122,15 +1205,23 @@ class Store:
                 raise StoreError("material not found")
             out = self._material_row(r, self._material_labels(c, [source_id])[source_id])
         out["text"] = self._material_text(r)[0]
+        out["parts"] = self._material_parts(r)
+        if out["material_kind"] == "meeting":            # the panel shows the recap and the notes apart (5.0.10)
+            out["recap_preview"] = (r["recap"] or "").strip()[:self.PREVIEW_CHARS]
+            out["notes_preview"] = (r["notes"] or "").strip()[:self.PREVIEW_CHARS]
         return out
 
     def list_materials(self, project_id, kind=None, label=None, q=None):
-        """The project's materials, newest first, each with its labels (no text). `kind` is file | url | note |
-        meeting, `label` a label id, `q` a case-insensitive match on the title, the text or a meeting's recap."""
+        """The project's materials, newest first, each with its labels (no text) and `shown_as`. `kind` is file |
+        url | note | meeting, `label` a label id, `q` a case-insensitive match on the title, the text, a meeting's
+        recap or notes. "note" (5.0.10) is every note of the project: pasted text, the Шёпоты row and each meeting
+        with notes (its own row, `shown_as` "notes"), the most recently written first."""
         if kind and kind not in MATERIAL_KINDS:
             raise StoreError(f"unknown material kind {kind}")
         where, args = "s.project_id = ? AND s.deleted_at IS NULL", [project_id]
-        if kind:
+        if kind == "note":
+            where += " AND (m.material_kind = 'note' OR (m.material_kind = 'meeting' AND trim(COALESCE(s.notes, '')) != ''))"
+        elif kind:
             where += " AND m.material_kind = ?"
             args.append(kind)
         if label:
@@ -1139,14 +1230,37 @@ class Store:
             args.append(label)
         needle = (q or "").strip().casefold()
         if needle:
-            where += " AND (ci_has(s.title, ?) OR ci_has(s.text, ?) OR ci_has(recap, ?))"
-            args += [needle, needle, needle]
+            where += " AND (ci_has(s.title, ?) OR ci_has(s.text, ?) OR ci_has(recap, ?) OR ci_has(s.notes, ?))"
+            args += [needle] * 4
         with self._conn() as c:
             c.create_function("ci_has", 2, lambda hay, n: int(bool(hay) and n in hay.casefold()), deterministic=True)
             rows = c.execute(f"""SELECT s.*, {self._MATERIAL_COLS}, length(s.text) AS chars FROM sources s JOIN materials m ON m.source_id = s.id
                                  WHERE {where} ORDER BY s.created_at DESC, s.rowid DESC""", args).fetchall()
             labels = self._material_labels(c, [r["id"] for r in rows])
-        return [self._material_row(r, labels[r["id"]]) for r in rows]
+        out = [self._material_row(r, labels[r["id"]]) for r in rows]
+        if kind == "note":
+            for m in out:
+                if m["material_kind"] == "meeting":
+                    m["shown_as"] = "notes"
+            out.sort(key=lambda m: -(self.noted_at(m) or 0))
+        return out
+
+    @staticmethod
+    def noted_at(m):
+        """When a note row was last written: a meeting's notes, the newest whisper, else the row itself."""
+        if m.get("material_kind") == "meeting":
+            return m.get("notes_at") or m.get("created_at")
+        if m.get("shown_as") == "whispers":
+            return m.get("whispers_at") or m.get("created_at")
+        return m.get("updated_at") or m.get("created_at")
+
+    def unindexed_materials(self, project_id):
+        """How many live materials of the project (meetings and the Шёпоты row included) have no chunk yet."""
+        with self._conn() as c:
+            return c.execute("""SELECT COUNT(*) FROM materials m JOIN sources s ON s.id = m.source_id
+                                WHERE s.project_id = ? AND s.deleted_at IS NULL
+                                AND NOT EXISTS (SELECT 1 FROM material_chunks mc WHERE mc.source_id = s.id)""",
+                             (project_id,)).fetchone()[0]
 
     # ── labels (5.0 C5; assigning by meaning is core/index.py) ───────────────
     _LABEL_FIELDS = ("id", "project_id", "name", "color", "created_at")
@@ -1276,17 +1390,25 @@ class Store:
 
     def ask_vectors(self, project_id, context_only=True, materials_only=False):
         """Everything Спросить compares a question with (5.0 C6), as [{entity, entity_id, locator, title, text, start,
-        kind, embedding}]: chunks of the project's live materials (only those "в контексте" when `context_only`; a
-        meeting's recap chunks come as entity "material" with kind "meeting"), then, unless `materials_only`, meeting
+        kind, part, embedding}]: chunks of the project's live materials (only those "в контексте" when `context_only`;
+        a meeting's recap and notes chunks come as entity "material" with kind "meeting" and part "recap" | "notes"),
+        then, unless `materials_only`, meeting
         windows (a meeting out of context left out when `context_only`) and the statements of accepted and pending
         atoms."""
         rows = []
         with self._conn() as c:
-            rows += [{**dict(r), "entity": "material", "start": None} for r in c.execute(
-                """SELECT mc.source_id AS entity_id, mc.idx AS locator, s.title, mc.text, mc.embedding, m.material_kind AS kind
+            for r in c.execute(
+                """SELECT mc.source_id AS entity_id, mc.idx AS locator, s.title, mc.text, mc.embedding, m.material_kind AS kind,
+                   CASE WHEN m.material_kind = 'meeting' THEN s.notes END AS notes
                    FROM material_chunks mc JOIN sources s ON s.id = mc.source_id JOIN materials m ON m.source_id = s.id
                    WHERE s.project_id = ? AND s.deleted_at IS NULL AND mc.embedding IS NOT NULL"""
-                + (" AND m.in_context = 1" if context_only else "") + " ORDER BY s.created_at, mc.idx", (project_id,))]
+                + (" AND m.in_context = 1" if context_only else "") + " ORDER BY s.created_at, mc.idx", (project_id,)):
+                row = {**dict(r), "entity": "material", "start": None}
+                # a meeting's chunk from its notes (5.0.10; recap and notes are chunked apart): cited on its Заметки
+                notes = row.pop("notes")
+                row["part"] = ("notes" if notes and " ".join(row["text"].split()) in " ".join(notes.split())
+                               else "recap" if row["kind"] == "meeting" else None)
+                rows.append(row)
             if materials_only:
                 return rows
             rows += [{**dict(r), "entity": "segment", "kind": "meeting"} for r in c.execute(
@@ -2526,6 +2648,8 @@ class Store:
                           (wid, kind, text, title, transcript or text, audio_file, due, project_id,
                            now - n * 1e-3, now))
                 ids.append(wid)
+            for project_id in {r[-1] for r in rows if r[-1]}:      # the project's Шёпоты row (5.0.10)
+                self._whisper_materials(c, now, self.user, project_id)
         return [self.get_whisper(i) for i in ids]
 
     def get_whisper(self, whisper_id, include_deleted=False):
@@ -2593,6 +2717,8 @@ class Store:
             with self._write() as c:
                 c.execute(f"UPDATE whispers SET {', '.join(k + ' = ?' for k in cols)} WHERE id = ?",
                           [*cols.values(), whisper_id])
+                if cols.get("project_id"):                          # moved to a project: its Шёпоты row (5.0.10)
+                    self._whisper_materials(c, cols["updated_at"], self.user, cols["project_id"])
         return self.get_whisper(whisper_id)
 
     def delete_whisper(self, whisper_id, restore=False):
@@ -2624,12 +2750,12 @@ class Store:
     def whisper_source(self, project_id):
         """The project's hidden "Шепнуть" source (kind note), created on first use: the words of whispers turned into
         questions are its lines, so each question quotes them like any other evidence."""
-        with self._conn() as c:
+        self.get_project(project_id)
+        with self._write() as c:
+            self._whisper_materials(c, *self._stamp(), project_id, ensure=True)    # with its Шёпоты row (5.0.10)
             r = c.execute("SELECT id FROM sources WHERE project_id = ? AND kind = 'note' AND deleted_at IS NULL "
                           "ORDER BY created_at LIMIT 1", (project_id,)).fetchone()
-        if r is not None:
-            return self.get_source(r["id"])
-        return self.create_source(project_id, "note", WHISPER_SOURCE_TITLE, status="ready")
+        return self.get_source(r["id"])
 
     def add_note_line(self, source_id, text):
         """Append one line to a note source; returns its idx. The line is not put in the keyword index: the question
