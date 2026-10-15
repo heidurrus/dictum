@@ -128,7 +128,7 @@
   const ba = $derived(analysisOn());
   function open(c) {
     if (c.entity === "atom" && !ba) return;
-    if (c.entity === "segment") go(`/meeting/${c.entity_id}/seg/${c.locator}`);
+    if (c.entity === "segment") go(c.locator == null ? `/meeting/${c.entity_id}` : `/meeting/${c.entity_id}/seg/${c.locator}`);   // null: its recap
     else if (c.entity === "atom") go(`/atoms/atom/${c.entity_id}`);
     else go(`/library/${c.entity_id}`);
   }

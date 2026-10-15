@@ -5,6 +5,10 @@ materials (only those "в контексте" when the switch is on), the meetin
 best `tuning.retrieve_k` become numbered sources. Up to FTS_EXTRA keyword hits (FTS5) add exact terms the vectors
 missed. Without the index model only the keyword search runs, and the answer says so.
 
+A meeting is also a material (5.0.9): its recap chunks and its transcript windows both come back, and are merged
+into one source per meeting (cited as the meeting, at its best score, holding up to MEETING_PARTS of the hit texts).
+"Только «в контексте»" drops a meeting switched out of context, windows and recap alike.
+
 The answer: the project's `ask` skill (editable like the recap skills) plus the app's contract below, through the
 project's provider (core/llm.for_project: a "Только локально" project never reaches the cloud). The model puts
 [Источник N] / [Source N] after every claim; those markers become citations that open the source. It may end with
@@ -26,6 +30,7 @@ QUOTE_CHARS = 240                # evidence quoted from a cited source
 SOURCE_CHARS = 1200              # a source as the model sees it
 SHORT_K = 3                      # sources for the short (live) answer
 SHORT_MIN_SCORE = 0.5            # the live card needs a material at least this close
+MEETING_PARTS = 3                # the texts of one meeting merged into its source (recap chunk, windows)
 NOT_FOUND = {"ru": "Не нашёл в материалах проекта.", "en": "Not found in the project's materials."}
 
 CONTRACT = """Use only the numbered sources below the question. After every claim put the marker of the source it comes
@@ -84,13 +89,49 @@ def _vector_hits(store, project_id, question, context_only, materials_only, k):
     m = np.vstack([index.from_blob(r["embedding"]) for r in rows])
     scores = m @ q
     order = np.argsort(-scores, kind="stable")[:k]
-    return [(float(scores[i]), {key: rows[i][key] for key in ("entity", "entity_id", "locator", "title", "text", "start")})
+    return [(float(scores[i]), {key: rows[i].get(key) for key in ("entity", "entity_id", "locator", "title", "text",
+                                                                   "start", "kind")})
             for i in order if scores[i] > 0]
+
+
+def _as_meeting(hit):
+    """A hit on a meeting's recap chunk cites the meeting, like a transcript window (no line to jump to)."""
+    if hit["entity"] == "material" and hit.get("kind") == "meeting":
+        return {**hit, "entity": "segment", "locator": None, "start": None}
+    return hit
+
+
+def _absorb(host, hit):
+    """Fold another hit of the same meeting into its source: the text joins (up to MEETING_PARTS), the score stays
+    the best, and a recap-only source takes the first transcript line it gets to open at."""
+    if host["parts"] < MEETING_PARTS and " ".join(hit["text"].split()) not in host["text"]:
+        host["text"] += "\n…\n" + hit["text"]
+        host["parts"] += 1
+    if host["locator"] is None and hit["locator"] is not None:
+        host["locator"], host["start"] = hit["locator"], hit.get("start")
+    if hit.get("score") is not None and (host.get("score") is None or hit["score"] > host["score"]):
+        host["score"] = hit["score"]
+
+
+def _merge_meetings(hits):
+    """One source per meeting: [hit] best first in, best first out."""
+    out, host = [], {}
+    for h in hits:
+        h = _as_meeting(h)
+        if h["entity"] != "segment":
+            out.append(h)
+        elif h["entity_id"] in host:
+            _absorb(host[h["entity_id"]], h)
+        else:
+            host[h["entity_id"]] = h = {**h, "parts": 1}
+            out.append(h)
+    return out
 
 
 def _keyword_hits(store, project_id, question, context_only, materials_only, limit):
     """Hits of the FTS5 index for the question's words (any of them), as sources."""
     out = []
+    hidden = store.out_of_context(project_id) if context_only else set()
     for h in store.search(project_id, question, limit=limit * 3, any_term=True):
         if h["entity"] == "material":
             m = store.get_material(h["id"])
@@ -104,6 +145,8 @@ def _keyword_hits(store, project_id, question, context_only, materials_only, lim
         elif materials_only:
             continue
         elif h["entity"] == "segment":
+            if h["source_id"] in hidden:                 # a meeting switched out of context (5.0.9)
+                continue
             segs = store.transcript(h["source_id"], final=True)[0]
             seg = next((s for s in segs if s["idx"] == h["idx"]), None)
             if seg is None:
@@ -123,7 +166,7 @@ def _covered(hit, hits):
         if h["entity"] != hit["entity"] or h["entity_id"] != hit["entity_id"]:
             continue
         if hit["entity"] == "segment":
-            if " ".join(hit["text"].split()) in h["text"]:
+            if " ".join(hit["text"].split()) in " ".join(h["text"].split()):
                 return True
         elif h["locator"] == hit["locator"]:
             return True
@@ -134,16 +177,24 @@ def retrieve(store, project_id, question, context_only=True, k=None, materials_o
     """{sources: [{n, entity, entity_id, locator, title, text, start, score}], indexed, best}.
     `best` is the top cosine (0 without the index)."""
     k = int(k or index.tuning().get("retrieve_k") or 12)
-    vec = _vector_hits(store, project_id, question, context_only, materials_only, k)
+    # Twice as many vectors as sources: a meeting's recap chunks and windows merge into one source.
+    vec = _vector_hits(store, project_id, question, context_only, materials_only, 2 * k)
     indexed = vec is not None
-    hits = [{**h, "score": round(s, 4)} for s, h in (vec or [])]
+    hits = _merge_meetings([{**h, "score": round(s, 4)} for s, h in (vec or [])])[:k]
     extra = FTS_EXTRA if indexed else k
     for h in _keyword_hits(store, project_id, question, context_only, materials_only, k + FTS_EXTRA):
         if extra <= 0:
             break
-        if not _covered(h, hits):
-            hits.append({**h, "score": None})
-            extra -= 1
+        if _covered(h, hits):
+            continue
+        host = next((x for x in hits if h["entity"] == "segment" == x["entity"] and x["entity_id"] == h["entity_id"]), None)
+        if host is not None:                             # the meeting is already a source: the line joins it
+            _absorb(host, {**h, "score": None})
+            continue
+        hits.append({**h, "score": None, **({"parts": 1} if h["entity"] == "segment" else {})})
+        extra -= 1
+    for h in hits:
+        h.pop("kind", None)
     labels = _atom_labels(store, project_id, list(dict.fromkeys(h["entity_id"] for h in hits if h["entity"] == "atom")))
     for n, h in enumerate(hits, 1):
         h["n"] = n
@@ -161,7 +212,7 @@ def sources_block(sources, lang):
         where = f"«{s['title']}»"
         if s["entity"] == "segment" and s.get("start") is not None:
             where += f", {int(s['start'] // 60):02d}:{int(s['start'] % 60):02d}"
-        text = " ".join((s["text"] or "").split())[:SOURCE_CHARS]
+        text = " ".join((s["text"] or "").split())[:SOURCE_CHARS * s.get("parts", 1)]
         parts.append(f"[{word} {s['n']}] ({kinds[s['entity']]} {where})\n{text}")
     return "\n\n".join(parts)
 
@@ -242,6 +293,9 @@ def parse_citations(text, sources):
 
 def _evidence(store, source):
     """One evidence row for an atom created from an answer: a quote from the cited source's own text."""
+    if source["entity"] == "segment" and source.get("locator") is None:     # a meeting's recap (5.0.9)
+        return {"source_id": source["entity_id"], "segment_idx": None, "start": None, "speaker": None,
+                "quote": _first_sentence(source["text"])}
     if source["entity"] == "segment":
         segs = store.transcript(source["entity_id"], final=True)[0]
         seg = next((s for s in segs if s["idx"] == source["locator"]), None)

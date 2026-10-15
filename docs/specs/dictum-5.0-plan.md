@@ -35,6 +35,7 @@ depends on an unmerged one.
 | 20 | The live transcript stays until the full one replaces it; project picker without the privacy row | C4.1, C2 | 5.0.5 | merged |
 | 21 | Meeting language instead of a model picker: Russian / Multilingual per project, overridable per meeting; Settings → Models keeps the expert choice | C2, C9 | 5.0.5 | merged |
 | 22 | Audio devices re-read before a recording starts (whisper errors after AirPods/iPhone/Teams changed the list); app log file | C2, C7 | 5.0.5 | merged |
+| 23 | Meetings in Материалы: a transcribed meeting is a material (recap indexed, labels, graph, related, in-context); Ask merges recap and transcript hits | C5, C6 | 5.0.9 | ready |
 
 ## Log
 

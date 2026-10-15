@@ -1305,6 +1305,7 @@ def _run_summary(job_id, text, title, prefs, api_key, source_id=None, project_id
         if source_id:                                   # the legacy route writes the 'brief' recap over the whole text
             library.add_summary(source_id, prefs["llm_provider"], model, result, style="brief",
                                 through_idx=library.last_segment_idx(source_id))
+            _index_after(source_id)                     # the meeting's material text is its recap (5.0.9)
         jobs.finish(job_id, {"summary": result, "provider": prefs["llm_provider"], "model": model,
                              "source_id": source_id})
 
@@ -1932,6 +1933,8 @@ def api_source(source_id):
                     # legacy: the summary of the current style, else the newest of any style
                     "summary": summaries.get(current) or library.latest_summary(source_id),
                     "atom_marks": library.atom_marks(source_id),
+                    # 5.0.9: a ready meeting is in Материалы too; its labels show on its page
+                    "in_library": library.is_material(source_id), "labels": library.material_labels(source_id),
                     "audio_url": f"/api/sources/{source_id}/audio" if source.get("audio_file") else None,
                     "audio_files": _audio_files(source)})
 
@@ -2008,6 +2011,8 @@ def _run_recap(job_id, source_id, style, incremental, prefs, api_key, project):
     except Exception as e:  # unexpected: keep the message, don't crash the worker
         jobs.fail(job_id, f"Recap failed: {e}")
     else:
+        if not row["unchanged"]:
+            _index_after(source_id)                     # the new recap is the meeting's material text (5.0.9)
         jobs.finish(job_id, {"summary": row["text"], "style": style, "model": row["model"], "provider": row["provider"],
                              "through_idx": row["through_idx"], "incremental": row["incremental"],
                              "unchanged": row["unchanged"], "source_id": source_id})
@@ -2207,6 +2212,8 @@ def api_add_materials(project_id):
         return jsonify({"materials": done, "failed": failed,
                         "index_job": _index_after(project_id, is_source=False) if done else None})
     data = request.get_json(silent=True) or {}
+    if "meeting" in (data.get("kind"), data.get("material_kind")):
+        return jsonify({"error": "a meeting joins the library by itself once it is transcribed"}), 400
     try:
         if data.get("folder"):
             materials.folder_files(data["folder"])           # a wrong path fails here, not inside the job
@@ -2241,7 +2248,8 @@ def api_update_material(material_id):
 def api_delete_material(material_id):
     """Soft delete, like a source: POST /api/sources/<id>/restore (or /api/materials/<id>/restore) undoes it."""
     def delete():
-        library.get_material(material_id)
+        if library.get_material(material_id)["material_kind"] == "meeting":
+            raise StoreError("a meeting is deleted in Meetings (Встречи), not in the library")
         library.delete_source(material_id)
         return {"ok": True}
     return _material_call(delete)

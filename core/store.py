@@ -42,7 +42,10 @@ SOURCE_KINDS = {"recording", "audio", "transcript", "document", "email", "materi
 WHISPER_KINDS = ("task", "note", "remind", "idea")
 WHISPER_FILTERS = ("all", "open", "task", "note", "remind", "idea")
 WHISPER_SOURCE_TITLE = "Шепнуть"
-MATERIAL_KINDS = ("file", "url", "note")
+# "meeting" (5.0.9): every meeting that reached "ready" is also a material, so it is labelled, joins the graph and
+# "Похожие материалы", and its recap is searched by meaning. It is made by the store, never added or deleted by hand.
+MATERIAL_KINDS = ("file", "url", "note", "meeting")
+MEETING_TEXT_CHARS = 12000       # a meeting's material text: its recap, else the start of its transcript
 # The label palette (prototype-v5 LABELS): a new label takes the next colour, then the palette repeats.
 LABEL_COLORS = ("#0B57D0", "#5B45C9", "#0A6D66", "#B0471B", "#9A3A9E", "#1E8E3E", "#6A5A36", "#8F5200")
 SNIPPET_OPEN, SNIPPET_CLOSE = "\x02", "\x03"     # around the matched words in search snippets
@@ -257,8 +260,25 @@ class Store:
             c.execute("CREATE VIRTUAL TABLE search USING fts5(entity, entity_id, project_id UNINDEXED, text, "
                       "tokenize='unicode61 remove_diacritics 2')")
             Store._fts_backfill(c)
+        # 5.0.9: a meeting that is ready is a material of kind "meeting". Idempotent: only missing rows are inserted.
+        Store._meeting_materials(c)
         # 3.2: "FRD" became the SRS document type; old default titles follow.
         c.execute("UPDATE documents SET title = 'SRS — ' || substr(title, 7) WHERE title LIKE 'FRD — %' AND kind IS NULL")
+
+    @staticmethod
+    def _meeting_materials(c, project_id=None, source_id=None):
+        """Insert the `materials` row (kind "meeting", in context) of every live ready meeting that has none. It
+        never touches the meeting itself: no transcript, segment or audio is read or changed."""
+        where, args = "", []
+        if project_id:
+            where, args = " AND s.project_id = ?", [project_id]
+        if source_id:
+            where, args = where + " AND s.id = ?", args + [source_id]
+        c.execute(f"""INSERT INTO materials (source_id, material_kind, in_context)
+                      SELECT s.id, 'meeting', 1 FROM sources s WHERE s.status = 'ready' AND s.deleted_at IS NULL
+                      AND s.kind IN ({','.join('?' * len(MEETING_SOURCE_KINDS))}) {where}
+                      AND NOT EXISTS (SELECT 1 FROM materials m WHERE m.source_id = s.id)""",
+                  (*MEETING_SOURCE_KINDS, *args))
 
     # ── plumbing ─────────────────────────────────────────────────────────────
     @contextmanager
@@ -544,6 +564,8 @@ class Store:
                 self._audit(c, "source", source_id, "update", before, after)
             if after["kind"] == "material" and {"title", "text"} & set(changes):
                 self._fts_material(c, source_id)
+            if after["status"] == "ready" and after["kind"] in MEETING_SOURCE_KINDS:
+                self._meeting_materials(c, source_id=source_id)      # the meeting shows up in Материалы (5.0.9)
         return after
 
     def delete_source(self, source_id):
@@ -981,7 +1003,14 @@ class Store:
     # log work on it unchanged. The `materials` row adds what only a material has.
     MATERIAL_FIELDS = ("material_kind", "path", "url", "size", "in_context", "synced_at", "error")
     # sources has an `error` column too: the material's own comes back as m_error
-    _MATERIAL_COLS = "m.material_kind, m.path, m.url, m.size, m.in_context, m.synced_at, m.error AS m_error"
+    _MATERIAL_COLS = ("m.material_kind, m.path, m.url, m.size, m.in_context, m.synced_at, m.error AS m_error, "
+                      # a meeting's newest recap, any style (5.0.9): what it carries as a material
+                      "(SELECT su.text FROM summaries su WHERE su.source_id = s.id AND m.material_kind = 'meeting' "
+                      "ORDER BY su.created_at DESC LIMIT 1) AS recap, "
+                      # a meeting whose source has no text (an older import): its final lines
+                      "(SELECT group_concat(g.text, char(10)) FROM (SELECT text FROM segments WHERE source_id = s.id "
+                      "AND provisional = 0 AND m.material_kind = 'meeting' AND COALESCE(s.text, '') = '' ORDER BY idx) g) "
+                      "AS lines")
     PREVIEW_CHARS = 1200             # the text shown in the details panel
 
     @staticmethod
@@ -991,7 +1020,20 @@ class Store:
             return "url"
         if material_kind == "note":
             return "md"
+        if material_kind == "meeting":
+            return "meeting"
         return (import_format or "txt").lower()
+
+    @staticmethod
+    def _material_text(r):
+        """(text, which) of a material row: a meeting carries its newest recap, else the start of its transcript
+        (MEETING_TEXT_CHARS at most); any other material its own text."""
+        if r["material_kind"] != "meeting":
+            return r["text"] or "", None
+        recap = (r["recap"] or "").strip()
+        if recap:
+            return recap[:MEETING_TEXT_CHARS], "recap"
+        return (r["text"] or r["lines"] or "").strip()[:MEETING_TEXT_CHARS], "transcript"
 
     def material_dir(self, project_id):
         """Where imported files are copied: <data>/library/<project>/materials/."""
@@ -1066,6 +1108,9 @@ class Store:
         m["ext"] = self.material_ext(m["material_kind"], m["import_format"])
         m["chars"] = r["chars"] or 0
         m["labels"] = labels
+        if m["material_kind"] == "meeting":
+            text, m["text_from"] = self._material_text(r)
+            m["chars"] = m["size"] = len(text)
         return m
 
     def get_material(self, source_id, include_deleted=False):
@@ -1076,12 +1121,12 @@ class Store:
             if r is None or (r["deleted_at"] and not include_deleted):
                 raise StoreError("material not found")
             out = self._material_row(r, self._material_labels(c, [source_id])[source_id])
-        out["text"] = r["text"] or ""
+        out["text"] = self._material_text(r)[0]
         return out
 
     def list_materials(self, project_id, kind=None, label=None, q=None):
-        """The project's materials, newest first, each with its labels (no text). `kind` is file | url | note,
-        `label` a label id, `q` a case-insensitive match on the title or the text."""
+        """The project's materials, newest first, each with its labels (no text). `kind` is file | url | note |
+        meeting, `label` a label id, `q` a case-insensitive match on the title, the text or a meeting's recap."""
         if kind and kind not in MATERIAL_KINDS:
             raise StoreError(f"unknown material kind {kind}")
         where, args = "s.project_id = ? AND s.deleted_at IS NULL", [project_id]
@@ -1094,8 +1139,8 @@ class Store:
             args.append(label)
         needle = (q or "").strip().casefold()
         if needle:
-            where += " AND (ci_has(s.title, ?) OR ci_has(s.text, ?))"
-            args += [needle, needle]
+            where += " AND (ci_has(s.title, ?) OR ci_has(s.text, ?) OR ci_has(recap, ?))"
+            args += [needle, needle, needle]
         with self._conn() as c:
             c.create_function("ci_has", 2, lambda hay, n: int(bool(hay) and n in hay.casefold()), deterministic=True)
             rows = c.execute(f"""SELECT s.*, {self._MATERIAL_COLS}, length(s.text) AS chars FROM sources s JOIN materials m ON m.source_id = s.id
@@ -1199,11 +1244,13 @@ class Store:
                           [(str(uuid.uuid4()), source_id, i, text, blob) for i, (text, blob) in enumerate(chunks)])
 
     def project_chunks(self, project_id):
-        """[(source_id, embedding blob)] of every embedded chunk of the project's live materials, grouped by material."""
+        """[(source_id, embedding blob)] of every embedded chunk of the project's live materials (meetings included),
+        grouped by material."""
         with self._conn() as c:
             return [(r["source_id"], r["embedding"]) for r in c.execute(
                 """SELECT mc.source_id, mc.embedding FROM material_chunks mc JOIN sources s ON s.id = mc.source_id
-                   WHERE s.project_id = ? AND s.deleted_at IS NULL AND s.kind = 'material' AND mc.embedding IS NOT NULL
+                   JOIN materials m ON m.source_id = s.id
+                   WHERE s.project_id = ? AND s.deleted_at IS NULL AND mc.embedding IS NOT NULL
                    ORDER BY mc.source_id, mc.idx""", (project_id,))]
 
     def embeddings(self, entity, entity_id):
@@ -1229,30 +1276,49 @@ class Store:
 
     def ask_vectors(self, project_id, context_only=True, materials_only=False):
         """Everything Спросить compares a question with (5.0 C6), as [{entity, entity_id, locator, title, text, start,
-        embedding}]: chunks of the project's live materials (only those "в контексте" when `context_only`), then,
-        unless `materials_only`, meeting windows and the statements of accepted and pending atoms."""
+        kind, embedding}]: chunks of the project's live materials (only those "в контексте" when `context_only`; a
+        meeting's recap chunks come as entity "material" with kind "meeting"), then, unless `materials_only`, meeting
+        windows (a meeting out of context left out when `context_only`) and the statements of accepted and pending
+        atoms."""
         rows = []
         with self._conn() as c:
             rows += [{**dict(r), "entity": "material", "start": None} for r in c.execute(
-                """SELECT mc.source_id AS entity_id, mc.idx AS locator, s.title, mc.text, mc.embedding
+                """SELECT mc.source_id AS entity_id, mc.idx AS locator, s.title, mc.text, mc.embedding, m.material_kind AS kind
                    FROM material_chunks mc JOIN sources s ON s.id = mc.source_id JOIN materials m ON m.source_id = s.id
                    WHERE s.project_id = ? AND s.deleted_at IS NULL AND mc.embedding IS NOT NULL"""
                 + (" AND m.in_context = 1" if context_only else "") + " ORDER BY s.created_at, mc.idx", (project_id,))]
             if materials_only:
                 return rows
-            rows += [{**dict(r), "entity": "segment"} for r in c.execute(
+            rows += [{**dict(r), "entity": "segment", "kind": "meeting"} for r in c.execute(
                 """SELECT e.entity_id, e.idx AS locator, s.title, e.text, e.embedding, g.start
                    FROM source_embeddings e JOIN sources s ON s.id = e.entity_id
                    LEFT JOIN segments g ON g.source_id = e.entity_id AND g.idx = e.idx
-                   WHERE e.entity = 'segment' AND s.project_id = ? AND s.deleted_at IS NULL AND e.embedding IS NOT NULL
-                   ORDER BY s.created_at, e.idx""", (project_id,))]
-            rows += [{**dict(r), "entity": "atom", "locator": 0, "start": None} for r in c.execute(
+                   LEFT JOIN materials m ON m.source_id = e.entity_id
+                   WHERE e.entity = 'segment' AND s.project_id = ? AND s.deleted_at IS NULL AND e.embedding IS NOT NULL"""
+                + (" AND COALESCE(m.in_context, 1) = 1" if context_only else "") + " ORDER BY s.created_at, e.idx",
+                (project_id,))]
+            rows += [{**dict(r), "entity": "atom", "locator": 0, "start": None, "kind": None} for r in c.execute(
                 """SELECT e.entity_id, a.statement AS title, e.text, e.embedding, a.type
                    FROM source_embeddings e JOIN atoms a ON a.id = e.entity_id
                    WHERE e.entity = 'atom' AND a.project_id = ? AND a.deleted_at IS NULL
                    AND a.status IN ('accepted', 'pending') AND e.embedding IS NOT NULL ORDER BY a.created_at""",
                 (project_id,))]
         return rows
+
+    def out_of_context(self, project_id):
+        """Ids of the project's materials (meetings included) switched out of the AI's context."""
+        with self._conn() as c:
+            return {r[0] for r in c.execute("SELECT m.source_id FROM materials m JOIN sources s ON s.id = m.source_id "
+                                            "WHERE s.project_id = ? AND m.in_context = 0", (project_id,))}
+
+    def is_material(self, source_id):
+        with self._conn() as c:
+            return c.execute("SELECT 1 FROM materials WHERE source_id = ?", (source_id,)).fetchone() is not None
+
+    def material_labels(self, source_id):
+        """The labels on one source (a meeting's chips on its page), [] when it is not in the library."""
+        with self._conn() as c:
+            return self._material_labels(c, [source_id])[source_id]
 
     def has_searchable(self, project_id):
         """Whether the project holds anything Спросить can search (meeting lines, materials, atoms)."""
@@ -1438,6 +1504,7 @@ class Store:
                           "VALUES (?,?,?,?,?,?,?,?)", (r["id"], r["entity"], r["entity_id"], r["action"], r.get("before_json"),
                                                        r.get("after_json"), r["at"], r["by"]))
             self._fts_backfill(c, project["id"])
+            self._meeting_materials(c, project_id=project["id"])     # a file exported before 5.0.9
             self._audit(c, "project", project["id"], "import", after={"name": name})
         return self.get_project(project["id"])
 

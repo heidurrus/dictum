@@ -4,6 +4,8 @@
   // Right: the selected material: preview, labels (auto ones marked), the in-context switch, "Похожие материалы",
   // "Где используется", Открыть / Показать в Finder (в Проводнике on Windows) / Ещё. The header search runs the project-wide keyword search.
   // The graph, related materials and labels by meaning need the local index model; without it they offer the download.
+  // Встречи (5.0.9): every transcribed meeting is a material of kind "meeting" (its recap, else its transcript); it has
+  // a microphone badge, opens on its meeting page and is deleted there, not here.
   import Graph from "../components/Graph.svelte";
   import Icon from "../components/Icon.svelte";
   import Page from "../components/Page.svelte";
@@ -11,6 +13,7 @@
   import { api, pollJob } from "../lib/api.js";
   import { extractAtoms } from "../lib/atoms.js";
   import { fmtBytes } from "../lib/audio.js";
+  import { fmtTime } from "../lib/format.js";
   import { app, t, go, toast, currentProject, writePref, analysisOn } from "../lib/state.svelte.js";
 
   let list = $state([]);                  // GET /api/projects/<id>/materials
@@ -67,7 +70,7 @@
   // #/library/<id> (a search hit, a requirement's evidence) selects that material.
   $effect(() => { if (app.route.name === "library" && app.route.id) selectedId = app.route.id; });
 
-  const KINDS = [["all", "folder"], ["file", "doc"], ["url", "link"], ["note", "pencil"]];
+  const KINDS = [["all", "folder"], ["file", "doc"], ["url", "link"], ["note", "pencil"], ["meeting", "mic"]];
   const countKind = k => (k === "all" ? list.length : list.filter(m => m.material_kind === k).length);
   const countLabel = id => list.filter(m => m.labels.some(l => l.id === id)).length;
   const rows = $derived(list.filter(m => (kind === "all" || m.material_kind === kind)
@@ -109,9 +112,14 @@
     if (s < 86400) return t("lib.ago_h", { n: Math.round(s / 3600) });
     return shortDate(ts);
   }
-  const changed = m => (m.material_kind === "url" ? (m.synced_at ? t("lib.synced", { when: ago(m.synced_at) }) : "—") : shortDate(m.updated_at));
-  const size = m => (m.size ? fmtBytes(m.size) : "—");
+  const isMeeting = m => m?.material_kind === "meeting" || m?.kind === "meeting";
+  const changed = m => (m.material_kind === "url" ? (m.synced_at ? t("lib.synced", { when: ago(m.synced_at) }) : "—")
+                        : shortDate(isMeeting(m) ? m.created_at : m.updated_at));
+  // A meeting's "size" is how long it ran; a file's its bytes.
+  const size = m => (isMeeting(m) ? (m.duration ? fmtTime(m.duration) : "—") : m.size ? fmtBytes(m.size) : "—");
   const badge = m => (m.ext || "txt").slice(0, 4).toUpperCase();
+  // A recap is Markdown: the preview shows it as plain text.
+  const plainRecap = text => text.replace(/^#+\s*/gm, "").replace(/\*\*(.+?)\*\*/g, "$1");
   const tagStyle = l => `background:${l.color}1f;color:${l.color}`;
 
   // ── adding ────────────────────────────────────────────────────────────────
@@ -257,12 +265,12 @@
   function reveal() { if (cur?.path) window.pywebview?.api?.reveal?.(cur.path); }
   // Business analysis off (5.0.4): no extraction, no requirement hits in search, no "used in" requirements/documents.
   const ba = $derived(analysisOn());
+  // A meeting: extraction lives on its page, it is deleted in Встречи; only "Переиндексировать" (its recap) stays.
   const moreItems = $derived(!selected ? [] : [
-    ...(ba ? [{ value: "extract", label: t("at.extract"), icon: "spark", disabled: !selected.chars || !!app.extracting[selected.id] }] : []),
+    ...(ba && !isMeeting(selected) ? [{ value: "extract", label: t("at.extract"), icon: "spark", disabled: !selected.chars || !!app.extracting[selected.id] }] : []),
     ...(selected.material_kind === "url" ? [{ value: "resync", label: t("lib.resync"), icon: "refresh" }] : []),
     { value: "reindex", label: t("lib.reindex"), icon: "refresh", disabled: !indexReady || indexing },
-    { sep: true },
-    { value: "delete", label: t("sources.delete"), icon: "trash", danger: true },
+    ...(isMeeting(selected) ? [] : [{ sep: true }, { value: "delete", label: t("sources.delete"), icon: "trash", danger: true }]),
   ]);
   function more(v) {
     if (!selected) return;
@@ -354,6 +362,7 @@
   function onDoc(e) { if (needle && searchWrap && !searchWrap.contains(e.target)) query = ""; }
 
   const project = $derived(currentProject());
+  const subline = $derived([project?.name || "", loaded ? t("lib.count", { n: list.length }) : "", t("lib.sub")].filter(Boolean).join(" · "));
 </script>
 
 <svelte:window
@@ -366,7 +375,12 @@
 <input type="file" multiple class="hidden" bind:this={fileInput} aria-label={t("lib.add.files")}
        onchange={e => { uploadFiles(e.currentTarget.files); e.currentTarget.value = ""; }} />
 
-<Page title={t("nav.library")} sub={[project?.name || "", t("lib.sub")].filter(Boolean).join(" · ")} card={false}>
+{#snippet fico(m, cls = "")}
+  {#if isMeeting(m)}<span class="fico meeting {cls}" title={t("lib.kind1.meeting")}><Icon name="mic" size={cls === "sm" ? 12 : 14} /></span>
+  {:else}<span class="fico {cls} {m.ext}">{badge(m)}</span>{/if}
+{/snippet}
+
+<Page title={t("nav.library")} sub={subline} card={false}>
   {#snippet actions()}
     <div class="lsearch-wrap" bind:this={searchWrap}>
       <label class="lsearch"><Icon name="search" size={16} />
@@ -379,7 +393,7 @@
             {#each g.hits.slice(0, 6) as h (h.entity + h.id)}
               <button class="hit" role="option" aria-selected="false" onclick={() => openHit(h)}>
                 <span class="hk">{#if h.entity === "atom"}<span class="type plain">{PREFIX[h.type]}</span>
-                  {:else if h.entity === "material"}<span class="fico {h.ext}">{(h.ext || "").slice(0, 4).toUpperCase()}</span>
+                  {:else if h.entity === "material"}{@render fico(h)}
                   {:else}<Icon name={h.entity === "note" ? "pencil" : "transcript"} size={14} />{/if}</span>
                 <span class="hb"><b class="trunc">{h.title}</b>
                   <span class="snip">{#each parts(h.snippet) as p, k (k)}{#if p.m}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</span></span>
@@ -438,6 +452,13 @@
       {#if folderJob}
         <div class="banner info fjob"><span class="spinner"></span><span class="grow">{t("lib.folder_run", { p: folderJob.progress })} {folderJob.message}</span></div>
       {/if}
+      {#snippet none()}
+        <div class="empty">
+          {#if kind === "meeting" && !labelFilter}
+            <span class="glyph" aria-hidden="true"><Icon name="mic" size={24} /></span><p>{t("lib.meetings_empty")}</p>
+          {:else}<p>{t("lib.none_found")}</p>{/if}
+        </div>
+      {/snippet}
       {#snippet needModel(compact)}
         <div class="needmodel" class:compact class:empty={!compact}>
           {#if !compact}<span class="glyph" aria-hidden="true"><Icon name="tree" size={24} /></span>{/if}
@@ -472,7 +493,7 @@
             <tbody>
               {#each rows as m (m.id)}
                 <tr class="item" class:on={m.id === selectedId} data-id={m.id} onclick={() => (selectedId = m.id)}>
-                  <td><span class="fname"><span class="fico {m.ext}">{badge(m)}</span><span class="trunc" title={m.title}>{m.title}</span></span></td>
+                  <td><span class="fname">{@render fico(m)}<span class="trunc" title={m.title}>{m.title}</span></span></td>
                   <td><span class="tags">{#each m.labels as l (l.id)}<span class="ltag" style={tagStyle(l)}>{l.name}</span>{/each}</span></td>
                   <td class="t2 nowrap">{changed(m)}</td>
                   <td class="t2 num nowrap">{size(m)}</td>
@@ -482,22 +503,22 @@
               {/each}
             </tbody>
           </table>
-          {#if !rows.length}<div class="empty"><p>{t("lib.none_found")}</p></div>{/if}
+          {#if !rows.length}{@render none()}{/if}
         {:else}
           <div class="grid">
             {#each rows as m (m.id)}
               <div class="fcard item" class:on={m.id === selectedId} data-id={m.id} role="button" tabindex="0"
                    onclick={() => (selectedId = m.id)} onkeydown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectedId = m.id; } }}>
-                <span class="fico {m.ext}">{badge(m)}</span>
+                {@render fico(m)}
                 <div class="name">{m.title}</div>
-                <div class="meta">{t("lib.kind1." + m.material_kind)} · {changed(m)}</div>
+                <div class="meta">{t("lib.kind1." + m.material_kind)} · {changed(m)}{#if isMeeting(m) && m.duration} · {size(m)}{/if}</div>
                 {#if m.labels.length}<div class="tags">{#each m.labels as l (l.id)}<span class="ltag" style={tagStyle(l)}>{l.name}</span>{/each}</div>{/if}
                 <label class="ctx"><input type="checkbox" checked={m.in_context} onclick={e => e.stopPropagation()}
                                           onchange={e => setContext(m, e.currentTarget.checked)} />{t("lib.in_context")}</label>
               </div>
             {/each}
           </div>
-          {#if !rows.length}<div class="empty"><p>{t("lib.none_found")}</p></div>{/if}
+          {#if !rows.length}{@render none()}{/if}
         {/if}
         <div class="drop">{t("lib.drop")}</div>
       </div>
@@ -508,15 +529,21 @@
       <aside class="card panel" aria-label={selected.title}>
         <div class="panel-head">
           <h2 class="trunc" title={selected.title}>{selected.title}</h2>
-          <div class="meta"><span class="fico sm {selected.ext}">{badge(selected)}</span><span>{t("lib.kind1." + selected.material_kind)}</span>
+          {#if isMeeting(selected)}
+            <div class="meta">{@render fico(selected, "sm")}<span>{shortDate(selected.created_at)}</span>
+              {#if selected.duration}<span class="num">· {fmtTime(selected.duration)}</span>{/if}
+              <span class="from">· {t("lib.text_from." + (selected.text_from || "transcript"))}</span></div>
+          {:else}
+          <div class="meta">{@render fico(selected, "sm")}<span>{t("lib.kind1." + selected.material_kind)}</span>
             {#if selected.size}<span>{size(selected)}</span>{/if}<span>· {changed(selected)}</span></div>
+          {/if}
         </div>
         <div class="panel-body scroll">
           {#if selected.material_kind === "url" && selected.error}
             <div class="banner {selected.error === 'offline' ? 'info' : 'warn'}"><Icon name={selected.error === "offline" ? "lock" : "warn"} />
               <span class="grow">{selected.error === "offline" ? t("lib.offline") : t("lib.fetch_error", { error: selected.error })}</span></div>
           {/if}
-          {#if cur?.preview}<div class="doc">{cur.preview}</div>{/if}
+          {#if cur?.preview}<div class="doc">{isMeeting(cur) ? plainRecap(cur.preview) : cur.preview}</div>{/if}
           <dl class="kv">
             <dt>{t("lib.col.labels")}</dt>
             <dd class="tags">
@@ -540,7 +567,7 @@
               {@render needModel(true)}
             {:else if rel}
               {#each rel.related as r (r.id)}
-                <button class="r" onclick={() => (selectedId = r.id)}><span class="fico sm {r.ext}">{(r.ext || "txt").slice(0, 4).toUpperCase()}</span>
+                <button class="r" onclick={() => (selectedId = r.id)}>{@render fico({ ...r, material_kind: r.kind }, "sm")}
                   <span class="trunc">{r.title}</span><span class="pct">{pct(r.score)}</span></button>
               {:else}
                 <p class="t3 small">{t("lib.related_none")}</p>
@@ -565,7 +592,11 @@
           {/if}
         </div>
         <div class="panel-foot">
+          {#if isMeeting(selected)}
+            <button class="btn lg tonal" onclick={() => go(`/meeting/${selected.id}`)}>{t("lib.open_meeting")} <Icon name="arrow" size={14} /></button>
+          {:else}
           <button class="btn lg tonal" onclick={openMaterial}><Icon name="pencil" size={14} /> {t("lib.open")}</button>
+          {/if}
           {#if desktop() && cur?.has_file}<button class="btn lg" onclick={reveal}><Icon name="doc" size={14} /> {t(app.health?.platform === "win32" ? "lib.reveal_win" : "lib.reveal")}</button>{/if}
           {#if app.extracting[selected.id]}<span class="t3 small"><span class="spinner"></span> {app.extracting[selected.id].message}</span>{/if}
           <span class="up"><PopMenu cls="btn lg ghost icon" icon="more" chevron="" ariaLabel={t("tr.more")} title={t("tr.more")} align="right"
@@ -658,6 +689,7 @@
     background: #5F6368; flex: none; }
   .fico.sm { width: 22px; height: 22px; font-size: 8px; }
   .fico.md { background: #5B45C9; } .fico.docx { background: #2B579A; } .fico.pdf { background: #D93025; }
+  .fico.meeting { background: var(--primary); }
   .fico.url { background: #9A5A00; } .fico.html { background: #0A6D66; } .fico.eml { background: #8F5200; } .fico.rtf { background: #2B579A; }
   .tags { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   .ltag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; }
@@ -677,7 +709,7 @@
   .panel-head { padding: 18px 20px 8px; flex: none; }
   .panel-head h2 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -.01em; }
   .panel-head .meta { margin-top: 4px; display: flex; gap: 8px; align-items: center; color: var(--text-3); font-size: 13px; flex-wrap: wrap; }
-  .panel-body { flex: 1; min-height: 0; padding: 12px 20px; display: grid; gap: 12px; align-content: start; }
+  .panel-body { flex: 1; min-height: 0; padding: 12px 20px; display: grid; gap: 12px; align-content: start; grid-auto-rows: max-content; }
   .doc { background: var(--surface-2); border-radius: 14px; padding: 14px; font-size: 13px; line-height: 20px; color: var(--text-2);
     max-height: 180px; overflow: hidden; position: relative; white-space: pre-wrap; word-break: break-word; }
   .doc::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 50px; background: linear-gradient(transparent, var(--surface-2)); }

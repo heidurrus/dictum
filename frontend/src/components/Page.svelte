@@ -6,7 +6,7 @@
   import { recordFromShell } from "../lib/capture.svelte.js";
   import { DEFAULT_HOTKEYS, comboLabel } from "../lib/hotkeys.js";
 
-  let { title = "", crumb = "", crumbPath = "", sub = "", inspector = "", record = true, card = true, headClass = "", heading, actions, children } = $props();
+  let { title = "", crumb = "", crumbPath = "", sub = "", inspector = "", record = true, card = true, headClass = "", heading, below, actions, children } = $props();
 </script>
 
 <header class="page-head toolbar screen-head {headClass}">
@@ -20,6 +20,7 @@
       <h1 class="screen-title">{title}</h1>
     {/if}
     {#if sub}<p class="screen-sub">{sub}</p>{/if}
+    {@render below?.()}
   </div>
   <div class="tb-actions">
     {@render actions?.()}

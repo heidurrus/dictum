@@ -285,6 +285,8 @@ def import_url(store, project, url, fetch=None):
 def resync(store, project, source_id, fetch=None):
     """Fetch a link again. Offline in a "Только локально" project, as on import."""
     m = store.get_material(source_id)
+    if m["material_kind"] == "meeting":
+        raise MaterialError("a meeting is not synced: transcribe it again in Meetings (Встречи)")
     if m["material_kind"] != "url":
         raise MaterialError("only links can be synced")
     if project.get("local_only"):

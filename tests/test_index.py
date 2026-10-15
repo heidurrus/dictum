@@ -210,8 +210,9 @@ def test_index_project_embeds_materials_meetings_and_atoms_and_skips_what_is_don
                                  "evidence": [{"source_id": meeting["id"], "segment_idx": 0, "quote": "заявки"}]}])
     steps = []
     out = index.index_project(lib, pid, progress=lambda d, t: steps.append((d, t)))
-    assert out["materials"] == 1 and out["meetings"] == 1 and out["atoms"] == 1
-    assert steps[0] == (0, 3) and steps[-1] == (3, 3)
+    # the meeting is a material too (5.0.9): its text (no recap yet: the transcript) is chunked like the note's
+    assert out["materials"] == 2 and out["meetings"] == 1 and out["atoms"] == 1
+    assert steps[0] == (0, 4) and steps[-1] == (4, 4)
     chunks = lib.material_chunks(m["id"])
     assert len(chunks) == 2 and all(len(c["embedding"]) == 4 * fake_embed.DIM for c in chunks)
     wins = lib.embeddings("segment", meeting["id"])
