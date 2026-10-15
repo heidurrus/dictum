@@ -418,6 +418,21 @@
   {:else}<span class="fico {cls} {m.ext}">{badge(m)}</span>{/if}
 {/snippet}
 
+<!-- top level: the graph banner and the panel's "Похожие материалы" both offer the model -->
+{#snippet needModel(compact)}
+  <div class="needmodel" class:compact class:empty={!compact}>
+    {#if !compact}<span class="glyph" aria-hidden="true"><Icon name="tree" size={24} /></span>{/if}
+    <b>{t("lib.index.need")}</b>
+    <p>{t("lib.index.need_hint", { size: fmtBytes(graph?.size || 0) })}</p>
+    {#if modelDl}
+      <div class="dlbar"><i style:width={dlPct + "%"}></i></div>
+      <span class="t3 small">{t("lib.index.downloading", { p: dlPct })}</span>
+    {:else}
+      <button class="btn sm primary" onclick={downloadModel}><Icon name="download" size={14} /> {t("lib.index.download")}</button>
+    {/if}
+  </div>
+{/snippet}
+
 <Page title={t("nav.library")} sub={subline} card={false}>
   {#snippet actions()}
     <div class="lsearch-wrap" bind:this={searchWrap}>
@@ -506,19 +521,6 @@
           {:else}
             <span class="glyph" aria-hidden="true"><Icon name="link" size={24} /></span><p>{t("lib.links_empty")}</p>
             <button class="btn sm" onclick={() => add("url")} disabled={busy}><Icon name="link" size={14} /> {t("lib.add.url")}</button>
-          {/if}
-        </div>
-      {/snippet}
-      {#snippet needModel(compact)}
-        <div class="needmodel" class:compact class:empty={!compact}>
-          {#if !compact}<span class="glyph" aria-hidden="true"><Icon name="tree" size={24} /></span>{/if}
-          <b>{t("lib.index.need")}</b>
-          <p>{t("lib.index.need_hint", { size: fmtBytes(graph?.size || 0) })}</p>
-          {#if modelDl}
-            <div class="dlbar"><i style:width={dlPct + "%"}></i></div>
-            <span class="t3 small">{t("lib.index.downloading", { p: dlPct })}</span>
-          {:else}
-            <button class="btn sm primary" onclick={downloadModel}><Icon name="download" size={14} /> {t("lib.index.download")}</button>
           {/if}
         </div>
       {/snippet}

@@ -11,11 +11,11 @@ const L = {
   ru: { locale: "ru-RU", heading: "Материалы", kind: "Встречи", empty: "Распознанные встречи появляются здесь сами",
         list: "Список", graph: "Граф", from: "резюме", open: "Открыть встречу", newLabel: "Создать метку", labelPh: "Название",
         createAssign: "Создать и назначить", more: "Ещё", del: "Удалить", reindex: "Переиндексировать",
-        inLibrary: "Показать в Материалах", count: /\d+ материал/, meeting: "Созвон с дилером", label: "дилеры" },
+        inLibrary: "Показать в Материалах", count: /1 встреча · 1 заметка/, meeting: "Созвон с дилером", label: "дилеры" },
   en: { locale: "en-US", heading: "Library", kind: "Meetings", empty: "Transcribed meetings show up here by themselves",
         list: "List", graph: "Graph", from: "recap", open: "Open meeting", newLabel: "New label", labelPh: "Name",
         createAssign: "Create and assign", more: "More", del: "Delete", reindex: "Reindex",
-        inLibrary: "Show in Library", count: /\d+ materials?/, meeting: "Dealer call", label: "dealers" },
+        inLibrary: "Show in Library", count: /1 meeting · 1 note/, meeting: "Dealer call", label: "dealers" },
 };
 const VTT = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Анна>Заявка дилера проверяется по регламенту за два часа</v>\n\n" +
             "00:00:05.000 --> 00:00:09.000\n<v Ирина>Дубли заявок дилера ищем по VIN</v>\n";
@@ -76,9 +76,8 @@ for (const [lang, s] of Object.entries(L)) {
   if (!(await row.locator(".fico.meeting svg").count())) throw new Error("the meeting row has no microphone badge");
   if ((await kindBtn.locator(".n").innerText()).trim() !== "1") throw new Error("the Встречи kind should count 1");
   if (await page.locator(".ftable tbody tr").count() !== 1) throw new Error("the Встречи kind should list only the meeting");
-  if (!s.count.test(await page.locator(".screen-sub").innerText())) throw new Error("the sub-header has no count");
-  if (!(await page.locator(".screen-sub").innerText()).match(/\d+/)[0].startsWith("2")) throw new Error("the count should include the meeting");
-  step("the meeting is listed under Встречи with the microphone badge; the page count includes it");
+  if (!s.count.test(await page.locator(".screen-sub").innerText())) throw new Error("the sub-header should count by kind");
+  step("the meeting is listed under Встречи with the microphone badge; the sub-header counts it by kind");
 
   await row.click();
   const panel = page.locator("aside.panel");

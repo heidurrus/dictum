@@ -1,4 +1,4 @@
-// Материалы (spec 5.0 C5): paste text, the graph (default view) with the fake index, a label created from a selected
+// Материалы (spec 5.0 C5): paste text, the graph (picked over the default list, 5.0.10) with the fake index, a label created from a selected
 // material that assigns itself by meaning, "Похожие материалы", an auto label removed and never put back, filter by
 // the label, the in-context checkbox, the keyword search across a material and a meeting line, delete and undo.
 // Runs once per interface language.
@@ -50,6 +50,10 @@ for (const [lang, s] of Object.entries(L)) {
   await page.goto(base + "/#/library");
   await page.getByRole("heading", { name: s.heading, exact: true }).waitFor();
   step("#/library opens Материалы in the OS language");
+  if (await page.getByRole("button", { name: s.list, exact: true }).getAttribute("aria-pressed") !== "true")
+    throw new Error("the list is not the default view");
+  await page.getByRole("button", { name: s.graph, exact: true }).click();
+  step("the list is the default view; Граф is picked");
 
   const node = title => page.locator(".graph g.gnode", { hasText: title.slice(0, 20) });
   for (const k of ["b", "a", "c"]) {
@@ -60,10 +64,10 @@ for (const [lang, s] of Object.entries(L)) {
     await node(s[k]).waitFor();
   }
   if (!(await page.getByRole("button", { name: s.graph, exact: true }).getAttribute("aria-pressed") === "true"))
-    throw new Error("the graph is not the default view");
+    throw new Error("the graph is not the picked view");
   await page.locator(".graph line.edge").first().waitFor();
   if (await page.locator(".graph g.gnode").count() !== 3) throw new Error("the graph should show three nodes");
-  step("the graph is the default view and shows three pasted texts with an edge between the similar two");
+  step("the graph shows three pasted texts with an edge between the similar two");
 
   await node(s.a).click();
   await page.locator(".panel-head h2", { hasText: s.a }).waitFor();
