@@ -777,7 +777,7 @@
   .ftable tbody tr { cursor: pointer; }
   .ftable tbody tr:hover td { background: var(--surface-2); }
   .ftable tr.on td { background: var(--secondary-c); }
-  .fname { display: flex; align-items: center; gap: 10px; font-weight: 500; color: var(--text); min-width: 0; max-width: 46ch; }
+  .fname { display: flex; align-items: center; gap: 10px; font-weight: 500; color: var(--text); min-width: 0; max-width: 36ch; }
   .ftable tbody tr:focus-visible { outline: none; } .ftable tbody tr:focus-visible td { box-shadow: inset 0 2px 0 var(--primary), inset 0 -2px 0 var(--primary); }
   .ftitle { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0; }
   .ftitle:hover { text-decoration: underline; text-underline-offset: 3px; }
