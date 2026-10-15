@@ -353,6 +353,7 @@
     else if (v.startsWith("asr:")) retranscribe(v.slice(4));
     else if (v === "extract") refine = { note: "" };
     else if (v.startsWith("audio:")) { const f = source.audio_files.find(x => x.id === v.slice(6)); if (f) saveAudio(source, f); }
+    else if (v === "library") go(`/library/${id}`);
   }
   function runRefine() {
     const note = refine.note.trim();
@@ -371,6 +372,12 @@
     <h1 class="screen-title mt-title" contenteditable={source ? "true" : "false"} spellcheck="false" bind:this={titleEl}
         title={t("meet.title_tip")} aria-label={t("tr.edit_title")} onblur={saveTitle} onkeydown={titleKey}></h1>
   {/snippet}
+  {#snippet below()}
+    <!-- 5.0.9: the meeting is in Материалы too; its labels, read-only (they are edited there) -->
+    {#if source?.labels?.length}
+      <div class="mlabels">{#each source.labels as l (l.id)}<span class="ltag" style="background:{l.color}1f;color:{l.color}" data-label={l.name}>{l.name}</span>{/each}</div>
+    {/if}
+  {/snippet}
   {#snippet actions()}
     {#if source && isLive}
       <div class="levels" class:still={livePaused} aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
@@ -386,6 +393,7 @@
                  items={[{ value: "copy", label: copied ? t("tr.copied") : t("tr.copy_text"), icon: "copy" },
                          { value: "txt", label: t("tr.save_txt"), icon: "download" },
                          ...(audioItems.length ? [{ sep: true }, ...audioItems] : []),
+                         ...(source.in_library ? [{ sep: true }, { value: "library", label: t("tr.in_library"), icon: "folder" }] : []),
                          ...(atomCount && ba ? [{ sep: true }, { value: "extract", label: t("tr.extract_again"), icon: "refresh", disabled: !!app.extracting[id] }] : []),
                          ...(source.audio_url ? [{ sep: true }, ...["ru", "multi"].map(l => ({ value: "asr:" + l, label: `${t("tr.asr_again")} · ${t("mlang." + l)}`, icon: "wave" }))] : [])]} />
         {#if !ba}
@@ -676,6 +684,8 @@
 {/if}
 
 <style>
+  .mlabels { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+  .ltag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; }
   /* prototype-v5 "Session" (.sess-head, .sess-body, .col, .col-head, .col-body, .live-req, .req) and "Meetings" (.line) */
   audio { display: none; }
   .card { background: var(--surface); border-radius: var(--r-l); box-shadow: var(--shadow-1); min-width: 0; }

@@ -49,7 +49,8 @@
       <g class="gnode" class:on={n.id === selected} data-id={n.id} transform="translate({at[n.id].x},{at[n.id].y})" role="button" tabindex="0"
          aria-label={n.title} aria-pressed={n.id === selected} onclick={() => onselect?.(n.id)} onkeydown={e => key(e, n.id)}>
         <circle r={n.id === selected ? 20 : 16} fill={n.color || NONE} />
-        <text class="k">{badge(n)}</text>
+        {#if n.kind === "meeting"}<g class="mic" transform="translate(-7,-7)"><Icon name="mic" size={14} /></g>
+        {:else}<text class="k">{badge(n)}</text>{/if}
         <text y="34" text-anchor="middle">{short(n.title)}</text>
       </g>
     {/each}
@@ -80,6 +81,7 @@
   .gnode text { font: 500 11px var(--font); fill: var(--text-2); pointer-events: none; }
   .gnode.on text { fill: var(--text); font-weight: 600; }
   .gnode .k { font: 700 9px var(--mono); fill: #fff; text-anchor: middle; dominant-baseline: central; }
+  .gnode .mic { color: #fff; pointer-events: none; }
   .gtools { position: absolute; right: 12px; top: 12px; display: flex; gap: 6px; }
   .gtools button { width: 32px; height: 32px; border-radius: 10px; border: 0; background: var(--surface); box-shadow: var(--shadow-1);
     display: grid; place-items: center; color: var(--text-2); font: 600 15px/1 var(--font); cursor: pointer; }
