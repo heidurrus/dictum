@@ -7,6 +7,8 @@ missed. Without the index model only the keyword search runs, and the answer say
 
 A meeting is also a material (5.0.9): its recap chunks and its transcript windows both come back, and are merged
 into one source per meeting (cited as the meeting, at its best score, holding up to MEETING_PARTS of the hit texts).
+Its notes are part of its material text (5.0.10): a source whose best hit is a notes chunk (or a keyword hit on the
+notes) has the locator NOTES, and its citation opens the meeting's Заметки.
 "Только «в контексте»" drops a meeting switched out of context, windows and recap alike.
 
 The answer: the project's `ask` skill (editable like the recap skills) plus the app's contract below, through the
@@ -23,6 +25,7 @@ import time
 import numpy as np
 
 from core import index, skills
+from core.store import MEETING_SOURCE_KINDS as MEETING_KINDS
 
 STAGE = "ask"
 FTS_EXTRA = 4                    # keyword hits added for exact terms
@@ -31,6 +34,7 @@ SOURCE_CHARS = 1200              # a source as the model sees it
 SHORT_K = 3                      # sources for the short (live) answer
 SHORT_MIN_SCORE = 0.5            # the live card needs a material at least this close
 MEETING_PARTS = 3                # the texts of one meeting merged into its source (recap chunk, windows)
+NOTES = "notes"                  # the locator of a meeting source found in its notes (5.0.10)
 NOT_FOUND = {"ru": "Не нашёл в материалах проекта.", "en": "Not found in the project's materials."}
 
 CONTRACT = """Use only the numbered sources below the question. After every claim put the marker of the source it comes
@@ -90,20 +94,21 @@ def _vector_hits(store, project_id, question, context_only, materials_only, k):
     scores = m @ q
     order = np.argsort(-scores, kind="stable")[:k]
     return [(float(scores[i]), {key: rows[i].get(key) for key in ("entity", "entity_id", "locator", "title", "text",
-                                                                   "start", "kind")})
+                                                                   "start", "kind", "part")})
             for i in order if scores[i] > 0]
 
 
 def _as_meeting(hit):
-    """A hit on a meeting's recap chunk cites the meeting, like a transcript window (no line to jump to)."""
+    """A hit on a meeting's recap chunk cites the meeting, like a transcript window (no line to jump to); one on its
+    notes cites the meeting at its Заметки (locator NOTES)."""
     if hit["entity"] == "material" and hit.get("kind") == "meeting":
-        return {**hit, "entity": "segment", "locator": None, "start": None}
+        return {**hit, "entity": "segment", "locator": NOTES if hit.get("part") == NOTES else None, "start": None}
     return hit
 
 
 def _absorb(host, hit):
     """Fold another hit of the same meeting into its source: the text joins (up to MEETING_PARTS), the score stays
-    the best, and a recap-only source takes the first transcript line it gets to open at."""
+    the best, and a recap-only source takes the first transcript line (or the notes) it gets to open at."""
     if host["parts"] < MEETING_PARTS and " ".join(hit["text"].split()) not in host["text"]:
         host["text"] += "\n…\n" + hit["text"]
         host["parts"] += 1
@@ -144,6 +149,16 @@ def _keyword_hits(store, project_id, question, context_only, materials_only, lim
                         "text": chunks[at], "start": None})
         elif materials_only:
             continue
+        elif h["entity"] == "note":                     # a meeting's notes (5.0.10): the meeting, at its Заметки
+            if h["source_id"] in hidden or h.get("kind") not in MEETING_KINDS:
+                continue
+            chunks = index.chunk_text(store.notes(h["source_id"])[0])
+            if not chunks:
+                continue
+            words = [w for w in re.findall(r"\w{4,}", question.casefold())]
+            at = next((i for i, c in enumerate(chunks) if any(w in c.casefold() for w in words)), 0)
+            out.append({"entity": "segment", "entity_id": h["source_id"], "locator": NOTES, "title": h["title"],
+                        "text": chunks[at], "start": None})
         elif h["entity"] == "segment":
             if h["source_id"] in hidden:                 # a meeting switched out of context (5.0.9)
                 continue
@@ -195,6 +210,7 @@ def retrieve(store, project_id, question, context_only=True, k=None, materials_o
         extra -= 1
     for h in hits:
         h.pop("kind", None)
+        h.pop("part", None)
     labels = _atom_labels(store, project_id, list(dict.fromkeys(h["entity_id"] for h in hits if h["entity"] == "atom")))
     for n, h in enumerate(hits, 1):
         h["n"] = n
@@ -293,7 +309,7 @@ def parse_citations(text, sources):
 
 def _evidence(store, source):
     """One evidence row for an atom created from an answer: a quote from the cited source's own text."""
-    if source["entity"] == "segment" and source.get("locator") is None:     # a meeting's recap (5.0.9)
+    if source["entity"] == "segment" and source.get("locator") in (None, NOTES):   # its recap (5.0.9) or notes
         return {"source_id": source["entity_id"], "segment_idx": None, "start": None, "speaker": None,
                 "quote": _first_sentence(source["text"])}
     if source["entity"] == "segment":

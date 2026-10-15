@@ -23,8 +23,9 @@ export function parseRoute(hash = location.hash) {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (ALIASES[parts[0]]) parts[0] = ALIASES[parts[0]];
   // A meeting: #/meeting/<id> is the address; #/source/<id> (4.x and the atoms' links) opens the same page.
+  // #/meeting/<id>/notes (5.0.10) opens it at its Заметки (from Материалы, a search hit or an Ask citation).
   if ((parts[0] === "meeting" || parts[0] === "source") && parts[1]) return { name: "transcript", id: parts[1], summarize: parts[2] === "summarize",
-                                                  seg: parts[2] === "seg" ? Number(parts[3]) : null };
+                                                  seg: parts[2] === "seg" ? Number(parts[3]) : null, notes: parts[2] === "notes" };
   if (parts[0] === "document") return { name: "document", doc: parts[1] && parts[1] !== "new" ? parts[1] : null,
                                        newKind: parts[1] === "new" ? parts[2] : null };
   if (parts[0] === "backlog") return { name: "backlog" };

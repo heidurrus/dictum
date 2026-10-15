@@ -168,8 +168,10 @@ def segment_windows(segments, size=WINDOW_CHARS):
 # ── indexing ─────────────────────────────────────────────────────────────────
 
 def index_material(store, source_id, force=False):
-    """Chunk and embed one material; returns True when something was (re)embedded."""
-    chunks = chunk_text(store.get_material(source_id)["text"])
+    """Chunk and embed one material; returns True when something was (re)embedded. A meeting's recap and notes are
+    chunked apart (5.0.10), so no chunk mixes the two."""
+    m = store.get_material(source_id)
+    chunks = [c for _part, text in m.get("parts") or [("text", m["text"])] for c in chunk_text(text)]
     old = store.material_chunks(source_id)
     if not force and [o["text"] for o in old] == chunks and all(o["embedding"] for o in old):
         return False

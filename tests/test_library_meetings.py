@@ -57,11 +57,13 @@ def test_a_meeting_becomes_a_material_when_it_is_ready(lib, pid):
     lib.save_transcript(s["id"], {"text": "Снова", "segments": [{"text": "Снова"}]})
     [m] = lib.list_materials(pid)
     assert m["in_context"] is False
-    # a failed transcription or a whisper note source never becomes one
+    # a failed transcription never becomes one; the whisper note source is the Шёпоты note row (5.0.10), not a meeting
     f = lib.create_source(pid, "audio", "Битый файл")
     lib.fail_source(f["id"], "boom")
-    lib.add_note_line(lib.whisper_source(pid)["id"], "шепнул")
-    assert [x["id"] for x in lib.list_materials(pid)] == [s["id"]]
+    ws = lib.whisper_source(pid)["id"]
+    lib.add_note_line(ws, "шепнул")
+    assert [x["id"] for x in lib.list_materials(pid, kind="meeting")] == [s["id"]]
+    assert [(x["id"], x["shown_as"]) for x in lib.list_materials(pid, kind="note")] == [(ws, "whispers")]
     # the meetings list and the stats count are untouched
     assert [x["id"] for x in lib.list_sources(pid)] == [f["id"], s["id"]]
     assert lib.storage_counts()["materials"] == 0

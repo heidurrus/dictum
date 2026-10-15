@@ -20,7 +20,7 @@
   import { audioLabel, fmtBytes, saveAudio } from "../lib/audio.js";
   import { app, t, go, loadSources, toast, rememberSource, analysisOn, asrModelFor, projectAsrLang } from "../lib/state.svelte.js";
 
-  let { id, autoSummarize = false, focusSeg = null } = $props();
+  let { id, autoSummarize = false, focusSeg = null, focusNotes = false } = $props();
 
   let source = $state(null);
   let loadError = $state("");
@@ -77,6 +77,7 @@
     let stop = false;
     load().then(async () => {
       if (focusSeg != null) showSegment(focusSeg);
+      if (focusNotes) showNotes();
       while (!stop && source && source.id === current && (source.status === "processing" || source.status === "recording")) {
         await new Promise(r => setTimeout(r, 2000));
         if (!stop && (source?.status !== "recording" || (live && !live.state.recording))) await load();
@@ -171,6 +172,19 @@
     requestAnimationFrame(() => document.getElementById(`seg-${idx}`)?.scrollIntoView({ block: "center" }));
     if (audio && seg.start != null) audio.currentTime = seg.start;
     setTimeout(() => (flashIdx = null), 2400);
+  }
+  // Opened at its notes (#/meeting/<id>/notes, 5.0.10): the Заметки card comes into view, marked briefly, with the cursor
+  // at the end of the notes.
+  let flashNotes = $state(false);
+  function showNotes() {
+    flashNotes = true;
+    requestAnimationFrame(() => {
+      const card = document.querySelector(".notes-card");
+      card?.scrollIntoView({ block: "nearest" });
+      const ta = card?.querySelector("textarea");
+      if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    });
+    setTimeout(() => (flashNotes = false), 2400);
   }
   // A [Name, mm:ss] reference in the recap: the line said at that moment.
   function showTime(seconds) {
@@ -599,7 +613,7 @@
             {/if}
           </section>
 
-          <section class="card col notes-card" aria-label={t("meet.tab.notes")}>
+          <section class="card col notes-card" class:flash={flashNotes} aria-label={t("meet.tab.notes")}>
             <NotesEditor sourceId={id} value={source.notes} onsaved={text => { if (source) source.notes = text; }} />
             {#if ba}
             <div class="live-req">
@@ -779,6 +793,7 @@
   .up :global(.menu) { top: auto; bottom: calc(100% + 8px); min-width: 120px; }
 
   .notes-card :global(.notes-editor) { min-height: 120px; }
+  .notes-card.flash { box-shadow: 0 0 0 2px var(--primary), var(--shadow-1); transition: box-shadow .4s; }
 
   /* prototype-v5 "Session" while recording: .levels, .timer, .listening; provisional lines are lighter */
   .levels { display: flex; gap: 3px; align-items: center; height: 24px; flex: none; }

@@ -1984,15 +1984,53 @@ def api_save_notes(source_id):
     text = (request.get_json(silent=True) or {}).get("text")
     if not isinstance(text, str):
         return jsonify({"error": "text must be a string"}), 400
-    return _store_call(meeting_notes.save_notes, library, source_id, text)
+    out = _store_call(meeting_notes.save_notes, library, source_id, text)
+    if out[1] == 200:
+        _index_notes_later(source_id)
+    return out
 
 
 @app.route("/api/sources/<source_id>/notes/append", methods=["POST"])
 def api_append_note(source_id):
     try:
-        return _store_call(meeting_notes.append_note, library, source_id, (request.get_json(silent=True) or {}).get("line"))
+        out = _store_call(meeting_notes.append_note, library, source_id, (request.get_json(silent=True) or {}).get("line"))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
+    if out[1] == 200:
+        _index_notes_later(source_id)
+    return out
+
+
+# A meeting's notes are part of its material text (5.0.10): a save schedules an index pass NOTES_INDEX_DELAY seconds
+# after the last save of the project's notes (autosave fires a second after each pause in typing, so a pass per save
+# would re-embed all the time). One timer per project; a later save restarts it.
+NOTES_INDEX_DELAY = 20.0
+_notes_timers = {}
+_notes_timers_lock = threading.Lock()
+
+
+def _index_notes_later(source_id):
+    try:
+        if not library.is_material(source_id):           # a meeting not in the library yet (still recording)
+            return
+        pid = library.get_source(source_id)["project_id"]
+    except Exception:
+        job_log.exception("could not schedule the index after the notes")
+        return
+
+    def fire():
+        with _notes_timers_lock:
+            if _notes_timers.get(pid) is timer:
+                del _notes_timers[pid]
+        _index_after(pid, is_source=False)
+    with _notes_timers_lock:
+        old = _notes_timers.get(pid)
+        if old is not None:
+            old.cancel()
+        timer = threading.Timer(NOTES_INDEX_DELAY, fire)
+        timer.daemon = True
+        _notes_timers[pid] = timer
+        timer.start()
 
 
 def _recap_generate(prefs, api_key):
@@ -2154,6 +2192,7 @@ def api_restore_source(source_id):
 def _material_payload(m, full=False):
     """A material for the client: the preview instead of the whole text, unless `full`."""
     text = m.pop("text", "") or ""
+    m.pop("parts", None)
     out = {**m, "preview": text[:library.PREVIEW_CHARS], "has_file": bool(m.get("path") and os.path.exists(m["path"]))}
     if full:
         out["text"] = text
@@ -2167,6 +2206,23 @@ def _material_call(fn, *args, **kwargs):
         return jsonify({"error": str(e)}), 404 if "not found" in str(e) else 400
 
 
+# Meetings and the Шёпоты row are back-filled into the library when the database opens (5.0.9, 5.0.10), with no
+# chunks: the first time a project's library is read in this run, a pass is scheduled if any material has none.
+_backfill_indexed = set()
+
+
+def _index_backfill(project_id):
+    if project_id in _backfill_indexed:
+        return None
+    _backfill_indexed.add(project_id)
+    try:
+        if library.unindexed_materials(project_id):
+            return _index_after(project_id, is_source=False)
+    except Exception:
+        job_log.exception("could not check the index after the back-fill")
+    return None
+
+
 @app.route("/api/projects/<project_id>/materials", methods=["GET"])
 def api_materials(project_id):
     try:
@@ -2175,7 +2231,7 @@ def api_materials(project_id):
         rows = library.list_materials(project_id, kind=a.get("kind") or None, label=a.get("label") or None, q=a.get("q"))
     except StoreError as e:
         return jsonify({"error": str(e)}), 404 if "not found" in str(e) else 400
-    return jsonify({"materials": rows})
+    return jsonify({"materials": rows, "index_job": _index_backfill(project_id)})
 
 
 def _run_folder_import(job_id, project, folder):
@@ -2248,8 +2304,11 @@ def api_update_material(material_id):
 def api_delete_material(material_id):
     """Soft delete, like a source: POST /api/sources/<id>/restore (or /api/materials/<id>/restore) undoes it."""
     def delete():
-        if library.get_material(material_id)["material_kind"] == "meeting":
+        m = library.get_material(material_id)
+        if m["material_kind"] == "meeting":
             raise StoreError("a meeting is deleted in Meetings (Встречи), not in the library")
+        if m["shown_as"] == "whispers":
+            raise StoreError("whispers are kept in Шепнуть (Whisper), not deleted from the library")
         library.delete_source(material_id)
         return {"ok": True}
     return _material_call(delete)
@@ -2433,20 +2492,23 @@ def api_material_related(material_id):
             return {"related": [], **info}
         rows = {x["id"]: x for x in library.list_materials(m["project_id"])}
         out = [{"id": sid, "title": rows[sid]["title"], "ext": rows[sid]["ext"], "kind": rows[sid]["material_kind"],
-                "score": score} for sid, score in local_index.related(library, m["project_id"], material_id) if sid in rows]
+                "shown_as": rows[sid]["shown_as"], "score": score} for sid, score in local_index.related(library, m["project_id"], material_id) if sid in rows]
         return {"related": out, **info}
     return _material_call(related)
 
 
 @app.route("/api/projects/<project_id>/materials/graph")
 def api_materials_graph(project_id):
-    """{nodes: [{id, title, ext, kind, label, color}], edges: [{a, b, w}], truncated}: the graph view."""
+    """{nodes: [{id, title, ext, kind, label, color}], edges: [{a, b, w}], truncated, indexed}: the graph view.
+    `indexed` (5.0.10): how many materials have chunks; with none the library shows the list, not an empty graph."""
     def build():
         library.get_project(project_id)
         info = local_index.info()
         if not info["available"]:
-            return {"nodes": [], "edges": [], "truncated": False, **info}
-        return {**local_index.graph(library, project_id), **info}
+            return {"nodes": [], "edges": [], "truncated": False, "indexed": 0, **info}
+        g = local_index.graph(library, project_id)
+        return {**g, "indexed": max(0, len(library.list_materials(project_id)) - library.unindexed_materials(project_id)),
+                **info}
     return _material_call(build)
 
 

@@ -121,6 +121,7 @@
   const plainPartial = s => (s || "").replace(MARKER, "");
 
   function chip(c) {
+    if (c.entity === "segment" && c.locator === "notes") return t("ask.cite_notes");
     if (c.entity === "segment") return c.start != null ? `${t("ask.cite_meeting")} · ${fmtTime(c.start)}` : t("ask.cite_meeting");
     return c.title;
   }
@@ -128,7 +129,9 @@
   const ba = $derived(analysisOn());
   function open(c) {
     if (c.entity === "atom" && !ba) return;
-    if (c.entity === "segment") go(c.locator == null ? `/meeting/${c.entity_id}` : `/meeting/${c.entity_id}/seg/${c.locator}`);   // null: its recap
+    // null: its recap; "notes": its notes (5.0.10); else the line
+    if (c.entity === "segment") go(c.locator == null ? `/meeting/${c.entity_id}` : c.locator === "notes" ? `/meeting/${c.entity_id}/notes`
+                                                                                                  : `/meeting/${c.entity_id}/seg/${c.locator}`);
     else if (c.entity === "atom") go(`/atoms/atom/${c.entity_id}`);
     else go(`/library/${c.entity_id}`);
   }

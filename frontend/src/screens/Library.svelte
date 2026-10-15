@@ -1,11 +1,15 @@
 <script>
   // Материалы (spec 5.0 C5; prototype-v5 pageLibrary): documents, links and pasted text of the project.
-  // Left: kinds and labels with counts. Middle: the add row, Граф (default) / Список / Плитка, the drop hint.
+  // Left: kinds and labels with counts. Middle: the add row, Список (default) / Граф / Плитка, the drop hint.
   // Right: the selected material: preview, labels (auto ones marked), the in-context switch, "Похожие материалы",
   // "Где используется", Открыть / Показать в Finder (в Проводнике on Windows) / Ещё. The header search runs the project-wide keyword search.
   // The graph, related materials and labels by meaning need the local index model; without it they offer the download.
   // Встречи (5.0.9): every transcribed meeting is a material of kind "meeting" (its recap, else its transcript); it has
   // a microphone badge, opens on its meeting page and is deleted there, not here.
+  // 5.0.10: everything the project knows, in one list, and every row opens (double-click, Enter, a click on the title or
+  // the arrow; the panel's main button). Заметки lists every note: pasted text, each meeting's notes (the meeting's own
+  // row, shown as "Заметки · <встреча>", opening its Заметки) and the project's whispers (one "Шёпоты" row opening
+  // Шепнуть). The graph is never a gate: without the index model, or before anything is indexed, the list stays.
   import Graph from "../components/Graph.svelte";
   import Icon from "../components/Icon.svelte";
   import Page from "../components/Page.svelte";
@@ -40,8 +44,8 @@
   let modelDl = $state(null);             // {done, total} while the index model downloads
 
   function readView() {
-    try { const v = JSON.parse(localStorage.getItem("wb.libraryView")); return ["graph", "list", "grid"].includes(v) ? v : "graph"; }
-    catch (_) { return "graph"; }
+    try { const v = JSON.parse(localStorage.getItem("wb.libraryView")); return ["graph", "list", "grid"].includes(v) ? v : "list"; }
+    catch (_) { return "list"; }
   }
   function setView(v) { view = v; writePref("libraryView", v); }
 
@@ -55,6 +59,7 @@
       list = m.materials;
       labels = l.labels;
       loaded = true;
+      if (m.index_job && !indexing) followIndex(m.index_job);     // the first look this run: meetings back-filled unindexed
     } catch (err) { toast(err.message, { kind: "danger" }); }
     loadGraph();
   }
@@ -65,16 +70,29 @@
   }
   const indexReady = $derived(!!graph?.available);
   const shownIds = $derived(new Set(rows.map(m => m.id)));       // the graph follows the kind and label filters
-  const graphNodes = $derived((graph?.nodes || []).filter(n => shownIds.has(n.id)));
+  const graphNodes = $derived((graph?.nodes || []).filter(n => shownIds.has(n.id))
+                                                  .map(n => (n.ext === "whispers" ? { ...n, title: t("lib.whispers") } : n)));
+  // The graph only when it has something to show: the model, an indexed material, a node under the filters.
+  const graphOn = $derived(view === "graph" && indexReady && (graph?.indexed ?? 1) > 0 && graphNodes.length > 0);
   $effect(() => { app.currentProjectId; kind = "all"; labelFilter = null; query = ""; load(); });
   // #/library/<id> (a search hit, a requirement's evidence) selects that material.
   $effect(() => { if (app.route.name === "library" && app.route.id) selectedId = app.route.id; });
 
   const KINDS = [["all", "folder"], ["file", "doc"], ["url", "link"], ["note", "pencil"], ["meeting", "mic"]];
-  const countKind = k => (k === "all" ? list.length : list.filter(m => m.material_kind === k).length);
+  const isMeeting = m => m?.material_kind === "meeting" || m?.kind === "meeting";
+  const isWhispers = m => m?.shown_as === "whispers";
+  // Заметки (5.0.10): pasted text, the Шёпоты row and every meeting with notes.
+  const isNote = m => m.material_kind === "note" || (isMeeting(m) && m.has_notes);
+  const inKind = (m, k) => k === "all" || (k === "note" ? isNote(m) : m.material_kind === k);
+  // How a row shows itself: file | url | note | whispers | recap (a meeting) | notes (a meeting under Заметки).
+  const faceOf = (m, k = kind) => (k === "note" && isMeeting(m) ? "notes" : m?.shown_as || m?.material_kind);
+  const notedAt = m => (isMeeting(m) ? m.notes_at : isWhispers(m) ? m.whispers_at : m.updated_at) || m.created_at;
+  const countKind = k => list.filter(m => inKind(m, k)).length;
   const countLabel = id => list.filter(m => m.labels.some(l => l.id === id)).length;
-  const rows = $derived(list.filter(m => (kind === "all" || m.material_kind === kind)
-                                          && (!labelFilter || m.labels.some(l => l.id === labelFilter))));
+  const rows = $derived.by(() => {
+    const out = list.filter(m => inKind(m, kind) && (!labelFilter || m.labels.some(l => l.id === labelFilter)));
+    return kind === "note" ? out.sort((a, b) => (notedAt(b) || 0) - (notedAt(a) || 0)) : out;
+  });
   const selected = $derived(list.find(m => m.id === selectedId) || null);
   $effect(() => { if (loaded && !selected && rows.length) selectedId = rows[0].id; });
 
@@ -112,11 +130,13 @@
     if (s < 86400) return t("lib.ago_h", { n: Math.round(s / 3600) });
     return shortDate(ts);
   }
-  const isMeeting = m => m?.material_kind === "meeting" || m?.kind === "meeting";
-  const changed = m => (m.material_kind === "url" ? (m.synced_at ? t("lib.synced", { when: ago(m.synced_at) }) : "—")
-                        : shortDate(isMeeting(m) ? m.created_at : m.updated_at));
-  // A meeting's "size" is how long it ran; a file's its bytes.
-  const size = m => (isMeeting(m) ? (m.duration ? fmtTime(m.duration) : "—") : m.size ? fmtBytes(m.size) : "—");
+  const changed = (m, f = faceOf(m)) => (m.material_kind === "url" ? (m.synced_at ? t("lib.synced", { when: ago(m.synced_at) }) : "—")
+                                        : shortDate(f === "notes" || f === "whispers" ? notedAt(m) : isMeeting(m) ? m.created_at : m.updated_at));
+  // A meeting's "size" is how long it ran; the whispers' how many; a file's its bytes.
+  const size = (m, f = faceOf(m)) => (f === "whispers" ? t("lib.whispers_n", { n: m.whisper_count || 0 }) : f === "notes" ? "—"
+                                      : isMeeting(m) ? (m.duration ? fmtTime(m.duration) : "—") : m.size ? fmtBytes(m.size) : "—");
+  const titleOf = (m, f = faceOf(m)) => (f === "notes" ? t("lib.notes_of", { title: m.title }) : f === "whispers" ? t("lib.whispers") : m.title);
+  const kindName = f => t("lib.kind1." + (f === "recap" ? "meeting" : f));
   const badge = m => (m.ext || "txt").slice(0, 4).toUpperCase();
   // A recap is Markdown: the preview shows it as plain text.
   const plainRecap = text => text.replace(/^#+\s*/gm, "").replace(/\*\*(.+?)\*\*/g, "$1");
@@ -252,10 +272,21 @@
     } catch (err) { toast(err.message, { kind: "danger" }); }
   }
   const desktop = () => !!window.pywebview?.api;
-  async function openMaterial() {
-    const m = cur;
+  // Every row opens (5.0.10): a meeting its page, its notes its Заметки, the whispers Шепнуть, a file or a text itself.
+  function openItem(m, f = faceOf(m)) {
     if (!m) return;
-    if (desktop() && m.has_file) {
+    if (f === "notes") go(`/meeting/${m.id}/notes`);
+    else if (f === "whispers") go("/whisper");
+    else if (isMeeting(m)) go(`/meeting/${m.id}`);
+    else { selectedId = m.id; openMaterial(m); }
+  }
+  function rowKey(e, m) {
+    if (e.key === "Enter") { e.preventDefault(); openItem(m); }
+    else if (e.key === " ") { e.preventDefault(); selectedId = m.id; }
+  }
+  async function openMaterial(m = cur) {
+    if (!m) return;
+    if (desktop() && (m.has_file ?? !!m.path)) {
       try { await api(`/api/materials/${m.id}/open`, { method: "POST" }); return; }
       catch (_) { /* fall back to the text */ }
     }
@@ -265,12 +296,14 @@
   function reveal() { if (cur?.path) window.pywebview?.api?.reveal?.(cur.path); }
   // Business analysis off (5.0.4): no extraction, no requirement hits in search, no "used in" requirements/documents.
   const ba = $derived(analysisOn());
-  // A meeting: extraction lives on its page, it is deleted in Встречи; only "Переиндексировать" (its recap) stays.
+  // A meeting: extraction lives on its page, it is deleted in Встречи; only "Переиндексировать" (its recap and notes)
+  // stays. The whispers are kept in Шепнуть: never extracted or deleted here either.
+  const kept = m => isMeeting(m) || isWhispers(m);
   const moreItems = $derived(!selected ? [] : [
-    ...(ba && !isMeeting(selected) ? [{ value: "extract", label: t("at.extract"), icon: "spark", disabled: !selected.chars || !!app.extracting[selected.id] }] : []),
+    ...(ba && !kept(selected) ? [{ value: "extract", label: t("at.extract"), icon: "spark", disabled: !selected.chars || !!app.extracting[selected.id] }] : []),
     ...(selected.material_kind === "url" ? [{ value: "resync", label: t("lib.resync"), icon: "refresh" }] : []),
     { value: "reindex", label: t("lib.reindex"), icon: "refresh", disabled: !indexReady || indexing },
-    ...(isMeeting(selected) ? [] : [{ sep: true }, { value: "delete", label: t("sources.delete"), icon: "trash", danger: true }]),
+    ...(kept(selected) ? [] : [{ sep: true }, { value: "delete", label: t("sources.delete"), icon: "trash", danger: true }]),
   ]);
   function more(v) {
     if (!selected) return;
@@ -354,7 +387,7 @@
   function openHit(h) {
     query = "";
     if (h.entity === "segment") go(`/meeting/${h.source_id}/seg/${h.idx}`);
-    else if (h.entity === "note") go(`/meeting/${h.source_id}`);
+    else if (h.entity === "note") go(`/meeting/${h.source_id}/notes`);
     else if (h.entity === "material") { kind = "all"; labelFilter = null; selectedId = h.id; go(`/library/${h.id}`); }
     else go(`/atoms/atom/${h.id}`);
   }
@@ -362,7 +395,10 @@
   function onDoc(e) { if (needle && searchWrap && !searchWrap.contains(e.target)) query = ""; }
 
   const project = $derived(currentProject());
-  const subline = $derived([project?.name || "", loaded ? t("lib.count", { n: list.length }) : "", t("lib.sub")].filter(Boolean).join(" · "));
+  // What is there, by kind ("3 встречи · 2 заметки · 4 файла"); the hint while there is nothing.
+  const tally = $derived(["meeting", "note", "file", "url"].map(k => [k, countKind(k)]).filter(([, n]) => n)
+                                                       .map(([k, n]) => t("lib.n." + k, { n })).join(" · "));
+  const subline = $derived([project?.name || "", loaded && tally ? tally : t("lib.sub")].filter(Boolean).join(" · "));
 </script>
 
 <svelte:window
@@ -375,8 +411,10 @@
 <input type="file" multiple class="hidden" bind:this={fileInput} aria-label={t("lib.add.files")}
        onchange={e => { uploadFiles(e.currentTarget.files); e.currentTarget.value = ""; }} />
 
-{#snippet fico(m, cls = "")}
-  {#if isMeeting(m)}<span class="fico meeting {cls}" title={t("lib.kind1.meeting")}><Icon name="mic" size={cls === "sm" ? 12 : 14} /></span>
+{#snippet fico(m, cls = "", f = faceOf(m))}
+  {#if f === "notes"}<span class="fico notes {cls}" title={t("lib.kind1.notes")}><Icon name="pencil" size={cls === "sm" ? 12 : 14} /></span>
+  {:else if f === "whispers" || m.ext === "whispers"}<span class="fico whispers {cls}" title={t("lib.kind1.whispers")}><Icon name="wave" size={cls === "sm" ? 12 : 14} /></span>
+  {:else if isMeeting(m)}<span class="fico meeting {cls}" title={t("lib.kind1.meeting")}><Icon name="mic" size={cls === "sm" ? 12 : 14} /></span>
   {:else}<span class="fico {cls} {m.ext}">{badge(m)}</span>{/if}
 {/snippet}
 
@@ -453,10 +491,22 @@
         <div class="banner info fjob"><span class="spinner"></span><span class="grow">{t("lib.folder_run", { p: folderJob.progress })} {folderJob.message}</span></div>
       {/if}
       {#snippet none()}
+        <!-- each kind says where its things come from (5.0.10) -->
         <div class="empty">
-          {#if kind === "meeting" && !labelFilter}
+          {#if labelFilter || kind === "all"}<p>{t("lib.none_found")}</p>
+          {:else if kind === "meeting"}
             <span class="glyph" aria-hidden="true"><Icon name="mic" size={24} /></span><p>{t("lib.meetings_empty")}</p>
-          {:else}<p>{t("lib.none_found")}</p>{/if}
+            <button class="btn sm" onclick={() => go("/meetings")}>{t("lib.record_meeting")} <Icon name="arrow" size={14} /></button>
+          {:else if kind === "note"}
+            <span class="glyph" aria-hidden="true"><Icon name="pencil" size={24} /></span><p>{t("lib.notes_empty")}</p>
+            <button class="btn sm" onclick={() => add("text")} disabled={busy}><Icon name="copy" size={14} /> {t("lib.add.text")}</button>
+          {:else if kind === "file"}
+            <span class="glyph" aria-hidden="true"><Icon name="doc" size={24} /></span><p>{t("lib.files_empty")}</p>
+            <button class="btn sm" onclick={() => add("files")} disabled={busy}><Icon name="upload" size={14} /> {t("lib.add.files")}</button>
+          {:else}
+            <span class="glyph" aria-hidden="true"><Icon name="link" size={24} /></span><p>{t("lib.links_empty")}</p>
+            <button class="btn sm" onclick={() => add("url")} disabled={busy}><Icon name="link" size={14} /> {t("lib.add.url")}</button>
+          {/if}
         </div>
       {/snippet}
       {#snippet needModel(compact)}
@@ -472,31 +522,40 @@
           {/if}
         </div>
       {/snippet}
-      {#if view === "graph" && !(loaded && !list.length)}
-        {#if indexReady}
-          <Graph nodes={graphNodes} edges={graph.edges} selected={selectedId} truncated={graph.truncated} onselect={id => (selectedId = id)} />
-        {:else if graph}
-          <div class="grow gwait">{@render needModel(false)}</div>
-        {/if}
+      {#if graphOn}
+        <Graph nodes={graphNodes} edges={graph.edges} selected={selectedId} truncated={graph.truncated} onselect={id => (selectedId = id)}
+               onopen={id => { selectedId = id; openItem(list.find(m => m.id === id)); }} />
       {:else}
       <div class="scroll grow">
+        {#if view === "graph" && loaded && list.length && graph}
+          <!-- the graph is never a gate (5.0.10): the list stays, the banner says what the graph waits for -->
+          {#if !indexReady}<div class="gbanner">{@render needModel(true)}</div>
+          {:else}<div class="banner info gbanner">{#if indexing}<span class="spinner"></span>{:else}<Icon name="tree" size={16} />{/if}
+            <span class="grow">{t("lib.graph_wait")}</span></div>{/if}
+        {/if}
         {#if loaded && !list.length}
           <div class="empty">
             <span class="glyph" aria-hidden="true"><Icon name="folder" size={24} /></span>
             <h3>{t("lib.empty_title")}</h3>
             <p>{t("lib.empty")}</p>
           </div>
-        {:else if view === "list"}
+        {:else if view !== "grid"}
           <table class="ftable">
             <thead><tr><th>{t("lib.col.name")}</th><th>{t("lib.col.labels")}</th><th>{t("lib.col.changed")}</th>
               <th>{t("lib.col.size")}</th><th>{t("lib.col.context")}</th></tr></thead>
             <tbody>
               {#each rows as m (m.id)}
-                <tr class="item" class:on={m.id === selectedId} data-id={m.id} onclick={() => (selectedId = m.id)}>
-                  <td><span class="fname">{@render fico(m)}<span class="trunc" title={m.title}>{m.title}</span></span></td>
+                {@const f = faceOf(m)}
+                <tr class="item" class:on={m.id === selectedId} data-id={m.id} data-face={f} tabindex="0"
+                    onclick={() => (selectedId = m.id)} ondblclick={() => openItem(m, f)} onkeydown={e => rowKey(e, m)}>
+                  <td><span class="fname">{@render fico(m, "", f)}
+                    <button class="ftitle trunc" tabindex="-1" title={titleOf(m, f)} onclick={e => { e.stopPropagation(); selectedId = m.id; openItem(m, f); }}>{titleOf(m, f)}</button>
+                    {#if f === "recap" && m.has_notes}<span class="nmark" title={t("lib.has_notes")}><Icon name="pencil" size={12} /></span>{/if}
+                    <button class="go" tabindex="-1" aria-label={t("lib.open")} title={t("lib.open")}
+                            onclick={e => { e.stopPropagation(); selectedId = m.id; openItem(m, f); }}><Icon name="arrow" size={14} /></button></span></td>
                   <td><span class="tags">{#each m.labels as l (l.id)}<span class="ltag" style={tagStyle(l)}>{l.name}</span>{/each}</span></td>
-                  <td class="t2 nowrap">{changed(m)}</td>
-                  <td class="t2 num nowrap">{size(m)}</td>
+                  <td class="t2 nowrap">{changed(m, f)}</td>
+                  <td class="t2 num nowrap">{size(m, f)}</td>
                   <td><input type="checkbox" checked={m.in_context} aria-label={t("lib.context_on")} title={t("lib.context_on")}
                              onclick={e => e.stopPropagation()} onchange={e => setContext(m, e.currentTarget.checked)} /></td>
                 </tr>
@@ -507,11 +566,12 @@
         {:else}
           <div class="grid">
             {#each rows as m (m.id)}
-              <div class="fcard item" class:on={m.id === selectedId} data-id={m.id} role="button" tabindex="0"
-                   onclick={() => (selectedId = m.id)} onkeydown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectedId = m.id; } }}>
-                {@render fico(m)}
-                <div class="name">{m.title}</div>
-                <div class="meta">{t("lib.kind1." + m.material_kind)} · {changed(m)}{#if isMeeting(m) && m.duration} · {size(m)}{/if}</div>
+              {@const f = faceOf(m)}
+              <div class="fcard item" class:on={m.id === selectedId} data-id={m.id} data-face={f} role="button" tabindex="0"
+                   onclick={() => (selectedId = m.id)} ondblclick={() => openItem(m, f)} onkeydown={e => rowKey(e, m)}>
+                {@render fico(m, "", f)}
+                <div class="name">{titleOf(m, f)}{#if f === "recap" && m.has_notes} <span class="nmark" title={t("lib.has_notes")}><Icon name="pencil" size={12} /></span>{/if}</div>
+                <div class="meta">{kindName(f)} · {changed(m, f)}{#if f === "recap" && m.duration} · {size(m, f)}{:else if f === "whispers"} · {size(m, f)}{/if}</div>
                 {#if m.labels.length}<div class="tags">{#each m.labels as l (l.id)}<span class="ltag" style={tagStyle(l)}>{l.name}</span>{/each}</div>{/if}
                 <label class="ctx"><input type="checkbox" checked={m.in_context} onclick={e => e.stopPropagation()}
                                           onchange={e => setContext(m, e.currentTarget.checked)} />{t("lib.in_context")}</label>
@@ -525,12 +585,34 @@
       {/if}
     </section>
 
+    {#snippet recapPart(m)}
+      <div class="part recap-part">
+        <h4>{t("lib.recap")}</h4>
+        {#if cur?.recap_preview}<div class="doc">{plainRecap(cur.recap_preview)}</div>
+        {:else if cur}<p class="t3 small">{t("lib.recap_none")}
+          <button class="lnk" onclick={() => go(`/meeting/${m.id}/summarize`)}>{t("lib.recap_make")} <Icon name="arrow" size={12} /></button></p>{/if}
+      </div>
+    {/snippet}
+    {#snippet notesPart(m)}
+      {@const notes = cur ? cur.notes_preview : m.notes_preview}
+      <div class="part notes-part">
+        <h4>{t("lib.notes")}</h4>
+        {#if notes}<div class="doc">{notes}</div>
+          <button class="lnk" onclick={() => go(`/meeting/${m.id}/notes`)}>{t("lib.notes_open")} <Icon name="arrow" size={12} /></button>
+        {:else}<p class="t3 small">{t("lib.notes_none")}
+          <button class="lnk" onclick={() => go(`/meeting/${m.id}/notes`)}>{t("lib.notes_write")} <Icon name="arrow" size={12} /></button></p>{/if}
+      </div>
+    {/snippet}
     {#if selected}
-      <aside class="card panel" aria-label={selected.title}>
+      {@const face = faceOf(selected)}
+      <aside class="card panel" aria-label={titleOf(selected, face)} data-face={face}>
         <div class="panel-head">
-          <h2 class="trunc" title={selected.title}>{selected.title}</h2>
-          {#if isMeeting(selected)}
-            <div class="meta">{@render fico(selected, "sm")}<span>{shortDate(selected.created_at)}</span>
+          <h2 class="trunc" title={titleOf(selected, face)}>{titleOf(selected, face)}</h2>
+          {#if face === "whispers"}
+            <div class="meta">{@render fico(selected, "sm", face)}<span>{size(selected, face)}</span>
+              {#if selected.whispers_at}<span>· {changed(selected, face)}</span>{/if}</div>
+          {:else if isMeeting(selected)}
+            <div class="meta">{@render fico(selected, "sm", face)}<span>{shortDate(face === "notes" ? notedAt(selected) : selected.created_at)}</span>
               {#if selected.duration}<span class="num">· {fmtTime(selected.duration)}</span>{/if}
               <span class="from">· {t("lib.text_from." + (selected.text_from || "transcript"))}</span></div>
           {:else}
@@ -543,7 +625,13 @@
             <div class="banner {selected.error === 'offline' ? 'info' : 'warn'}"><Icon name={selected.error === "offline" ? "lock" : "warn"} />
               <span class="grow">{selected.error === "offline" ? t("lib.offline") : t("lib.fetch_error", { error: selected.error })}</span></div>
           {/if}
-          {#if cur?.preview}<div class="doc">{isMeeting(cur) ? plainRecap(cur.preview) : cur.preview}</div>{/if}
+          {#if isMeeting(selected)}
+            <!-- a meeting (5.0.10): its recap and its notes, the notes first when it is shown as its notes -->
+            {#if face === "notes"}{@render notesPart(selected)}{@render recapPart(selected)}
+            {:else}{@render recapPart(selected)}{@render notesPart(selected)}{/if}
+          {:else if face === "whispers"}
+            <ul class="wlist">{#each selected.whispers_latest || [] as w, i (i)}<li>{w}</li>{/each}</ul>
+          {:else if cur?.preview}<div class="doc">{cur.preview}</div>{/if}
           <dl class="kv">
             <dt>{t("lib.col.labels")}</dt>
             <dd class="tags">
@@ -567,7 +655,7 @@
               {@render needModel(true)}
             {:else if rel}
               {#each rel.related as r (r.id)}
-                <button class="r" onclick={() => (selectedId = r.id)}>{@render fico({ ...r, material_kind: r.kind }, "sm")}
+                <button class="r" onclick={() => (selectedId = r.id)}>{@render fico({ ...r, material_kind: r.kind }, "sm", r.shown_as || r.kind)}
                   <span class="trunc">{r.title}</span><span class="pct">{pct(r.score)}</span></button>
               {:else}
                 <p class="t3 small">{t("lib.related_none")}</p>
@@ -592,10 +680,14 @@
           {/if}
         </div>
         <div class="panel-foot">
-          {#if isMeeting(selected)}
+          {#if face === "notes"}
+            <button class="btn lg tonal" onclick={() => openItem(selected, face)}>{t("lib.notes_open")} <Icon name="arrow" size={14} /></button>
+          {:else if face === "whispers"}
+            <button class="btn lg tonal" onclick={() => openItem(selected, face)}>{t("lib.whispers_open")} <Icon name="arrow" size={14} /></button>
+          {:else if isMeeting(selected)}
             <button class="btn lg tonal" onclick={() => go(`/meeting/${selected.id}`)}>{t("lib.open_meeting")} <Icon name="arrow" size={14} /></button>
           {:else}
-          <button class="btn lg tonal" onclick={openMaterial}><Icon name="pencil" size={14} /> {t("lib.open")}</button>
+          <button class="btn lg tonal" onclick={() => openMaterial()}><Icon name="pencil" size={14} /> {t("lib.open")}</button>
           {/if}
           {#if desktop() && cur?.has_file}<button class="btn lg" onclick={reveal}><Icon name="doc" size={14} /> {t(app.health?.platform === "win32" ? "lib.reveal_win" : "lib.reveal")}</button>{/if}
           {#if app.extracting[selected.id]}<span class="t3 small"><span class="spinner"></span> {app.extracting[selected.id].message}</span>{/if}
@@ -683,13 +775,24 @@
   .ftable tbody tr { cursor: pointer; }
   .ftable tbody tr:hover td { background: var(--surface-2); }
   .ftable tr.on td { background: var(--secondary-c); }
-  .fname { display: flex; align-items: center; gap: 10px; font-weight: 500; color: var(--text); min-width: 0; max-width: 42ch; }
+  .fname { display: flex; align-items: center; gap: 10px; font-weight: 500; color: var(--text); min-width: 0; max-width: 46ch; }
+  .ftable tbody tr:focus-visible { outline: none; } .ftable tbody tr:focus-visible td { box-shadow: inset 0 2px 0 var(--primary), inset 0 -2px 0 var(--primary); }
+  .ftitle { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0; }
+  .ftitle:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .nmark { display: inline-grid; color: var(--text-3); flex: none; }
+  .go { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-left: auto; flex: none; border: 0; border-radius: 13px;
+    background: none; color: var(--primary); cursor: pointer; opacity: 0; transition: opacity .12s; }
+  .go:hover { background: var(--primary-c); }
+  .ftable tbody tr:hover .go, .ftable tbody tr:focus-visible .go, .ftable tr.on .go { opacity: 1; }
+  .gbanner { margin: 8px 12px 0; }
+  div.gbanner:not(.banner) { padding: 10px 14px; border-radius: 14px; background: var(--surface-2); }
   .nowrap { white-space: nowrap; }
   .fico { width: 28px; height: 28px; border-radius: 8px; display: inline-grid; place-items: center; font: 700 9px/1 var(--mono); color: #fff;
     background: #5F6368; flex: none; }
   .fico.sm { width: 22px; height: 22px; font-size: 8px; }
   .fico.md { background: #5B45C9; } .fico.docx { background: #2B579A; } .fico.pdf { background: #D93025; }
   .fico.meeting { background: var(--primary); }
+  .fico.notes { background: #B0471B; } .fico.whispers { background: #5B45C9; }
   .fico.url { background: #9A5A00; } .fico.html { background: #0A6D66; } .fico.eml { background: #8F5200; } .fico.rtf { background: #2B579A; }
   .tags { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
   .ltag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; }
@@ -718,7 +821,9 @@
   .crow { display: flex; gap: 12px; align-items: center; padding-top: 12px; border-top: 1px solid var(--outline-2); cursor: pointer; }
   .crow .l { flex: 1; display: grid; gap: 2px; }
   .crow small { color: var(--text-3); font-size: 12px; }
-  .links h4 { font-size: 12px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; margin: 6px 0 4px; }
+  .part { display: grid; gap: 6px; justify-items: start; }
+  .part .doc { justify-self: stretch; max-height: 140px; }
+  .part h4, .links h4 { font-size: 12px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; margin: 6px 0 4px; }
   .links { display: grid; gap: 2px; }
   .links .r { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 10px; cursor: pointer; font: inherit; font-size: 13px;
     border: 0; background: none; color: var(--text); text-align: left; width: 100%; min-width: 0; }
@@ -726,11 +831,16 @@
   .links .r .pct { margin-left: auto; color: var(--text-3); font-size: 12px; flex: none; }
   .links .r .type { flex: none; font: 600 11px var(--mono); color: var(--text-2); }
   .ltag .auto { font-size: 10px; font-weight: 600; opacity: .75; text-transform: lowercase; cursor: help; }
+  .lnk { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; font-weight: 600; color: var(--primary); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px; }
+  .lnk:hover { text-decoration: underline; }
+  .wlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .wlist li { background: var(--surface-2); border-radius: 12px; padding: 8px 12px; font-size: 13px; line-height: 18px; color: var(--text-2);
+    word-break: break-word; }
   .needmodel { display: grid; justify-items: center; gap: 8px; text-align: center; padding: 24px; max-width: 360px; }
   .needmodel.compact { justify-items: start; text-align: left; padding: 4px 0; gap: 6px; }
   .needmodel b { font-weight: 600; } .needmodel p { color: var(--text-3); font-size: 13px; line-height: 18px; }
   .needmodel.compact p { font-size: 12px; }
-  .gwait { display: grid; place-items: center; min-height: 360px; }
   .dlbar { width: 200px; height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
   .dlbar i { display: block; height: 100%; background: var(--primary); }
   .small { font-size: 12px; }
