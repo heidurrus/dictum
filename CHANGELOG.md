@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.8 (2026-10-15)
+
+- **"Transcribe" asks for the language.** The Transcribe button on a recorded meeting (on the meeting page and in the Meetings panel) opens a menu with Russian and Multilingual, each with its model; the project's default is ticked. The pick applies to that meeting only.
+
 ## 5.0.7 (2026-10-15)
 
 - A meeting's ⋯ menu offers "Transcribe again · Russian" and "Transcribe again · Multilingual", so a recording made in the wrong language is redone from the meeting itself; the record panel's language picker stays the default for new recordings.

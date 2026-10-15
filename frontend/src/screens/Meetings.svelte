@@ -15,7 +15,7 @@
   import { nextStep } from "../lib/next.js";
   import { fmtDate, fmtTime, renderMarkdown, speakerClass, speakerDisplay } from "../lib/format.js";
   import { audioLabel, fmtBytes, saveAudio } from "../lib/audio.js";
-  import { app, t, go, loadSources, toast, rememberSource, currentProject, saveOptions, analysisOn } from "../lib/state.svelte.js";
+  import { app, t, go, loadSources, toast, rememberSource, currentProject, saveOptions, analysisOn, asrModelFor, projectAsrLang } from "../lib/state.svelte.js";
 
   let selectedId = $state(null);
   let query = $state("");
@@ -483,7 +483,9 @@
                 {#if selected.status === "failed" && selected.error}<div class="banner danger"><Icon name="warn" /><span class="grow">{selected.error}</span></div>{/if}
                 <p>{t("meet.raw")}</p>
                 <div class="acts">
-                  <button class="btn tonal" onclick={() => transcribeSaved(selected.id)}>{t("meet.transcribe")}</button>
+                  <PopMenu cls="btn tonal tr-go" text={t("meet.transcribe")} ariaLabel={t("meet.transcribe")} chevron="chevd"
+                           value={projectAsrLang()} onpick={l => transcribeSaved(selected.id, asrModelFor(l))}
+                           items={["ru", "multi"].map(l => ({ value: l, label: t("mlang." + l), hint: asrModelFor(l) }))} />
                   {#if cur?.audio_files?.length}<button class="btn" onclick={saveMainAudio}><Icon name="download" size={14} /> {t("tr.save_audio")}</button>{/if}
                 </div>
               </div>

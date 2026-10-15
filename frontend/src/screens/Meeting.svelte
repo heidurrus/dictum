@@ -398,7 +398,10 @@
           <button class="btn primary" onclick={() => extractAtoms(id)}>{t("at.extract")}</button>
         {/if}
       {:else if source.audio_url && source.status !== "processing"}
-        <button class="btn primary" onclick={retranscribe}>{t("tr.transcribe")}</button>
+        <!-- the language is picked here (5.0.7): the project's default is ticked, the model of each is the hint -->
+        <PopMenu cls="btn primary tr-go" text={t("tr.transcribe")} ariaLabel={t("tr.transcribe")} align="right" chevron="chevd"
+                 value={projectAsrLang()} onpick={retranscribe}
+                 items={["ru", "multi"].map(l => ({ value: l, label: t("mlang." + l), hint: asrModelFor(l) }))} />
       {/if}
     {/if}
   {/snippet}
