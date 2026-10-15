@@ -134,7 +134,9 @@ for (const [lang, s] of Object.entries(L)) {
   await page.locator("aside.panel .panel-head h2", { hasText: s.meeting }).waitFor();
   step("Показать в Материалах lands on the meeting in the library");
 
-  // The library refuses to delete it; deleting the meeting in Встречи hides it.
+  // The library refuses to delete it; deleting the meeting in Встречи hides it (the page is closed first, so its
+  // panel does not ask for a meeting that is gone).
+  await page.goto("about:blank");
   const del = await page.request.delete(`${base}/api/materials/${sid}`);
   if (del.status() !== 400) throw new Error("DELETE of a meeting material should be refused, got " + del.status());
   errors.splice(0, errors.length, ...errors.filter(e => !e.includes(`/api/materials/${sid}`)));
