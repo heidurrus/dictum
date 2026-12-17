@@ -1,3 +1,5 @@
+> History. 6.0 (December 2026) removed requirements, documents, the backlog, Jira, Ask and the Library; see `CHANGELOG.md`.
+
 # Dictum 5.0: increment plan and log
 
 Process: the orchestrator (the main session) writes a brief per increment; a fresh dev agent
