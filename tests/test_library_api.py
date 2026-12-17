@@ -1,20 +1,9 @@
 import io
 import os
 
-import pytest
-
-from core.store import Store
 from tests.test_recorder import StreamingWavWriter, wait_for
 
 import numpy as np
-
-
-@pytest.fixture()
-def lib(app_module, monkeypatch, tmp_path):
-    """A fresh library per test."""
-    store = Store(root=str(tmp_path / "lib"), user="ba")
-    monkeypatch.setattr(app_module, "library", store)
-    return store
 
 
 def import_vtt(client, name="Встреча.vtt", project_id=None):

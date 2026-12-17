@@ -15,8 +15,9 @@ record / whisper / import → transcript on your machine → notes and recap →
 Apple silicon (`Dictum-<version>-macos-arm64.dmg`), or Windows 10/11 x64 (`Dictum-<version>-windows-x64.exe`).
 Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
-- **macOS:** open the `.dmg` and drag Dictum to Applications. Builds are not notarized, so the first time right-click
-  the app → **Open** → **Open**.
+- **macOS:** open the `.dmg` and drag Dictum to Applications. Builds are not notarized, so macOS stops the
+  first start: on macOS 15 and later choose **Open Anyway** in System Settings → Privacy & Security; on macOS 14
+  right-click the app → **Open** → **Open**.
 - **Windows:** run the installer. No admin rights are needed; Microsoft Edge WebView2 is installed if it is missing.
 
 Nothing else needs to be installed first. The first run walks through six steps: welcome, permissions (microphone,
@@ -150,7 +151,7 @@ e2e scripts must live in `frontend/e2e/`, where `playwright-core` resolves.
 **Installers:** `.venv/bin/python packaging/build.py --target macos-arm64` builds
 `dist/Dictum-<version>-macos-arm64.dmg`; `--target windows-x64` (on Windows, with Inno Setup 6) builds
 `dist/Dictum-<version>-windows-x64.exe`. CI runs the tests on every push and builds both installers on `master`; a
-tag `vX.Y.Z` publishes them as a release.
+tag `vX.Y.Z` publishes them as a release, described by that version's section of `CHANGELOG.md`.
 
 ## Repository layout
 

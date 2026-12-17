@@ -8,7 +8,6 @@ import pytest
 
 from core import settings
 from core.store import Store, StoreError
-from tests.test_live import recording_app  # noqa: F401  (fixture)
 from tests.test_recorder import wait_for
 
 OLD_SCHEMA = """
@@ -94,7 +93,7 @@ def test_model_choices_of_earlier_versions_are_ignored(client, prefs, tmp_path):
 # ── the routes get the meeting's model ───────────────────────────────────────
 
 @pytest.fixture()
-def spied(recording_app, monkeypatch, lib, prefs):  # noqa: F811
+def spied(recording_app, monkeypatch, lib, prefs):
     a = recording_app
     seen = {"live": [], "jobs": []}
     monkeypatch.setattr(a, "_start_live", lambda source, folder, opts, recorder: seen["live"].append(opts))

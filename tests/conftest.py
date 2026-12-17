@@ -66,6 +66,32 @@ def client(app_module):
     return app_module.app.test_client()
 
 
+@pytest.fixture()
+def lib(app_module, monkeypatch, tmp_path):
+    """A fresh library per test."""
+    from core.store import Store
+    store = Store(root=str(tmp_path / "lib"), user="ba")
+    monkeypatch.setattr(app_module, "library", store)
+    return store
+
+
+@pytest.fixture()
+def recording_app(app_module, monkeypatch):
+    """The app with two tone generators for a microphone and the system audio."""
+    from tests.test_recorder import tone_source
+    monkeypatch.setattr(app_module, "microphone_access", lambda: (True, None))
+    monkeypatch.setattr(app_module, "_mic_source", lambda idx: tone_source(1000))
+    monkeypatch.setattr(app_module, "_system_source", lambda: tone_source(2000))
+    monkeypatch.setattr(app_module, "_recorder", None)
+    monkeypatch.setitem(app_module._session, "source_id", None)
+    monkeypatch.setitem(app_module._session, "live", None)
+    yield app_module
+    with app_module._recorder_lock:
+        rec = app_module._recorder
+    if rec is not None and rec.recording:
+        rec.stop()
+
+
 def pytest_runtest_logreport(report):
     """On GitHub Actions, turn each failure into an annotation (readable without the raw log)."""
     if os.environ.get("GITHUB_ACTIONS") != "true" or not report.failed:

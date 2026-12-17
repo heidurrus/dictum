@@ -3,7 +3,7 @@ import pytest
 
 from core import notes
 from core.store import Store, StoreError
-from tests.test_library_api import import_vtt, lib  # noqa: F401  (fixture)
+from tests.test_library_api import import_vtt
 
 
 @pytest.fixture()
@@ -45,7 +45,7 @@ def test_notes_edits_are_audited_and_autosaves_coalesce(store, source):
     assert len([e for e in store.audit("source", sid) if e["action"] == "notes"]) == 2
 
 
-def test_notes_routes(client, lib):  # noqa: F811
+def test_notes_routes(client, lib):
     sid = import_vtt(client)["source_id"]
     assert client.get(f"/api/sources/{sid}").get_json()["notes"] == ""
     r = client.put(f"/api/sources/{sid}/notes", json={"text": "- SLA"})

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from core.live import SilenceWatch, has_speech
-from tests.test_live import GrowingWav, recording_app, silence, speech  # noqa: F401  (fixture)
+from tests.test_live import GrowingWav, silence, speech
 from tests.test_recorder import wait_for
 
 RATE = 16000
@@ -115,7 +115,7 @@ def test_the_thread_checks_on_its_own(tmp_path, channels):
 # ── app: the stop path and the notification ──────────────────────────────────
 
 @pytest.fixture()
-def autostop_app(recording_app, monkeypatch):  # noqa: F811
+def autostop_app(recording_app, monkeypatch):
     a = recording_app
     for key, value in (("silence", None), ("opts", None), ("lang", "ru"), ("stopped", None)):
         monkeypatch.setitem(a._session, key, value)

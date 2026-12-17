@@ -275,21 +275,6 @@ def test_boot_recovery_offers_an_interrupted_recording_for_transcription(tmp_pat
 
 # ── routes ────────────────────────────────────────────────────────────────────
 
-@pytest.fixture()
-def recording_app(app_module, monkeypatch):
-    monkeypatch.setattr(app_module, "microphone_access", lambda: (True, None))
-    monkeypatch.setattr(app_module, "_mic_source", lambda idx: tone_source(1000))
-    monkeypatch.setattr(app_module, "_system_source", lambda: tone_source(2000))
-    monkeypatch.setattr(app_module, "_recorder", None)
-    monkeypatch.setitem(app_module._session, "source_id", None)
-    monkeypatch.setitem(app_module._session, "live", None)
-    yield app_module
-    with app_module._recorder_lock:
-        rec = app_module._recorder
-    if rec is not None and rec.recording:
-        rec.stop()
-
-
 def _count_sources(app_module):
     return len(app_module.library.list_sources(app_module.library.current_project()["id"]))
 
