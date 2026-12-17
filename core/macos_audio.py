@@ -6,11 +6,12 @@ then reads like a microphone. No virtual audio driver and no screen-sharing
 permission are needed. macOS asks once for "system audio recording"
 permission, using NSAudioCaptureUsageDescription from the app's Info.plist.
 
-When the sound goes to a headset, the headset must stay out of that device. It
-has a microphone, and an aggregate device opens every stream of its members: a
-second reader on the microphone the call is using (a Bluetooth headset is also
-held in its hands-free mode), and the user's own voice in the system channel.
-There the aggregate holds the tap alone.
+The aggregate holds the tap alone, at the tap's own rate. With the output
+device as its member and clock, a Bluetooth headset in a call (AirPods: their
+output alone, at 24 kHz) made the device deliver half its nominal frames, so
+half the call's audio was lost; a headset that has a microphone on its output
+device would also have that microphone opened next to the call. The output
+device is only the fallback when the tap alone can't be made.
 
 The private tap and aggregate device vanish automatically if the process
 exits, so a crash can't leave devices behind.
@@ -65,16 +66,6 @@ def _get_property(ca, objc, obj, selector, size):
     return bytes(data)
 
 
-def _has_microphone(ca, objc, device_id):
-    """Does this output device have input streams too (a headset does, speakers do not)?"""
-    addr = ca.AudioObjectPropertyAddress(ca.kAudioDevicePropertyStreams, ca.kAudioObjectPropertyScopeInput,
-                                         ca.kAudioObjectPropertyElementMain)
-    err, size = ca.AudioObjectGetPropertyDataSize(device_id, addr, 0, objc.NULL, None)
-    if err:
-        raise OSError(f"Core Audio streams failed ({err})")
-    return size > 0
-
-
 class SystemAudioTap:
     """Callable recorder source: ``tap(stop_event)`` yields int16 mono 16 kHz chunks.
 
@@ -109,13 +100,8 @@ class SystemAudioTap:
                           "check System Settings → Privacy & Security → Screen & System Audio Recording")
         self._tap_id = tap_id
 
-        try:
-            headset = _has_microphone(ca, objc, out_id)
-        except Exception:                       # not knowing is no reason to record without the call's audio
-            log.exception("Could not read the output device's streams")
-            headset = False
         error = None
-        for main_uid in ((None, out_uid) if headset else (out_uid,)):
+        for main_uid in (None, out_uid):
             try:
                 self._open_aggregate(ca, sd, str(desc.UUID().UUIDString()), main_uid)
                 break

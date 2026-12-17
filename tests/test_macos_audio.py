@@ -1,4 +1,4 @@
-"""The system-audio device on a Mac, against a fake Core Audio: a headset's microphone stays out of it."""
+"""The system-audio device on a Mac, against a fake Core Audio: the tap alone, the output device only as a fallback."""
 import sys
 import threading
 import types
@@ -8,7 +8,7 @@ import pytest
 
 from core import macos_audio
 
-STREAMS, OUTPUT, UID = 1, 2, 3
+OUTPUT, UID = 2, 3
 
 
 class CoreAudio(types.ModuleType):
@@ -18,7 +18,6 @@ class CoreAudio(types.ModuleType):
         super().__init__("CoreAudio")
         self.mic, self.refuse_alone, self.made, self.gone, self.alive = mic, refuse_alone, [], [], []
         self.kAudioHardwarePropertyDefaultOutputDevice, self.kAudioDevicePropertyDeviceUID = OUTPUT, UID
-        self.kAudioDevicePropertyStreams, self.kAudioObjectPropertyScopeInput = STREAMS, "input"
         self.kAudioObjectSystemObject = 1
         desc = types.SimpleNamespace(setName_=lambda n: None, setPrivate_=lambda p: None,
                                      UUID=lambda: types.SimpleNamespace(UUIDString=lambda: "TAP"))
@@ -35,10 +34,6 @@ class CoreAudio(types.ModuleType):
 
     def AudioObjectGetPropertyData(self, obj, addr, n, q, size, data):
         return 0, size, (7).to_bytes(size, "little")
-
-    def AudioObjectGetPropertyDataSize(self, obj, addr, n, q, size):
-        assert (obj, addr) == (7, (STREAMS, "input"))
-        return 0, 4 if self.mic else 0
 
     def AudioHardwareCreateProcessTap(self, desc, out):
         return 0, 50
@@ -105,10 +100,11 @@ def level(tap):
     return round(float(values.mean()) / 32767, 2)
 
 
-def test_speakers_are_the_clock_of_the_device(mac):
+def test_speakers_are_left_out_too(mac):
     ca, opened = mac(mic=False)
     tap = macos_audio.SystemAudioTap().open()
-    assert [d["kAudioAggregateDeviceMainSubDeviceKey"] for d in ca.made] == ["OUT"]
+    assert len(ca.made) == 1
+    assert not {"kAudioAggregateDeviceMainSubDeviceKey", "kAudioAggregateDeviceSubDeviceListKey"} & set(ca.made[0])
     assert level(tap) == 0.25 and opened[0]["channels"] == 2
 
 
@@ -120,6 +116,13 @@ def test_a_headset_is_left_out_so_its_microphone_is_not_opened(mac):
     assert level(tap) == 0.25 and opened[0]["channels"] == 2
     tap.close()
     assert ca.gone == [101, 50]
+
+
+def test_when_the_tap_alone_fails_the_speakers_are_the_clock(mac):
+    ca, opened = mac(mic=False, refuse_alone=True)
+    tap = macos_audio.SystemAudioTap().open()
+    assert [d["kAudioAggregateDeviceMainSubDeviceKey"] for d in ca.made] == ["OUT"]
+    assert level(tap) == 0.25 and opened[0]["channels"] == 2
 
 
 def test_when_the_tap_alone_fails_the_headset_is_used_but_its_microphone_is_not_recorded(mac):
