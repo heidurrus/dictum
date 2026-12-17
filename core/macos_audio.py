@@ -6,10 +6,17 @@ then reads like a microphone. No virtual audio driver and no screen-sharing
 permission are needed. macOS asks once for "system audio recording"
 permission, using NSAudioCaptureUsageDescription from the app's Info.plist.
 
+When the sound goes to a headset, the headset must stay out of that device. It
+has a microphone, and an aggregate device opens every stream of its members: a
+second reader on the microphone the call is using (a Bluetooth headset is also
+held in its hands-free mode), and the user's own voice in the system channel.
+There the aggregate holds the tap alone.
+
 The private tap and aggregate device vanish automatically if the process
 exits, so a crash can't leave devices behind.
 """
 import importlib.util
+import logging
 import platform
 import sys
 import uuid
@@ -20,6 +27,9 @@ from core.resample import StreamResampler
 DEVICE_NAME = "Dictum System Audio"
 MIN_MACOS = (14, 2)
 BLOCK = 1024
+TAP_CHANNELS = 2          # a stereo mix of everything that plays
+
+log = logging.getLogger("dictum.audio")
 
 
 def _macos_version():
@@ -55,6 +65,16 @@ def _get_property(ca, objc, obj, selector, size):
     return bytes(data)
 
 
+def _has_microphone(ca, objc, device_id):
+    """Does this output device have input streams too (a headset does, speakers do not)?"""
+    addr = ca.AudioObjectPropertyAddress(ca.kAudioDevicePropertyStreams, ca.kAudioObjectPropertyScopeInput,
+                                         ca.kAudioObjectPropertyElementMain)
+    err, size = ca.AudioObjectGetPropertyDataSize(device_id, addr, 0, objc.NULL, None)
+    if err:
+        raise OSError(f"Core Audio streams failed ({err})")
+    return size > 0
+
+
 class SystemAudioTap:
     """Callable recorder source: ``tap(stop_event)`` yields int16 mono 16 kHz chunks.
 
@@ -67,6 +87,7 @@ class SystemAudioTap:
         self._agg_id = None
         self.device_index = None
         self.samplerate = None
+        self.channels = TAP_CHANNELS
 
     def open(self):
         import CoreAudio as ca
@@ -88,22 +109,43 @@ class SystemAudioTap:
                           "check System Settings → Privacy & Security → Screen & System Audio Recording")
         self._tap_id = tap_id
 
+        try:
+            headset = _has_microphone(ca, objc, out_id)
+        except Exception:                       # not knowing is no reason to record without the call's audio
+            log.exception("Could not read the output device's streams")
+            headset = False
+        error = None
+        for main_uid in ((None, out_uid) if headset else (out_uid,)):
+            try:
+                self._open_aggregate(ca, sd, str(desc.UUID().UUIDString()), main_uid)
+                break
+            except OSError as e:
+                error = e
+                log.warning("System audio device %s failed: %s", "with the output" if main_uid else "of the tap alone", e)
+                self._close_aggregate(ca)
+        else:
+            self.close()
+            raise error
+        return self
+
+    def _open_aggregate(self, ca, sd, tap_uid, main_uid):
+        """The private input device around the tap; with main_uid the output device is its member and clock."""
         aggregate = {
             _key(ca.kAudioAggregateDeviceNameKey): DEVICE_NAME,
             _key(ca.kAudioAggregateDeviceUIDKey): "dictum-sysaudio-" + uuid.uuid4().hex[:12],
-            _key(ca.kAudioAggregateDeviceMainSubDeviceKey): out_uid,
             _key(ca.kAudioAggregateDeviceIsPrivateKey): True,
             _key(ca.kAudioAggregateDeviceIsStackedKey): False,
             _key(ca.kAudioAggregateDeviceTapAutoStartKey): True,
-            _key(ca.kAudioAggregateDeviceSubDeviceListKey): [{_key(ca.kAudioSubDeviceUIDKey): out_uid}],
             _key(ca.kAudioAggregateDeviceTapListKey): [{
                 _key(ca.kAudioSubTapDriftCompensationKey): True,
-                _key(ca.kAudioSubTapUIDKey): str(desc.UUID().UUIDString()),
+                _key(ca.kAudioSubTapUIDKey): tap_uid,
             }],
         }
+        if main_uid:
+            aggregate[_key(ca.kAudioAggregateDeviceMainSubDeviceKey)] = main_uid
+            aggregate[_key(ca.kAudioAggregateDeviceSubDeviceListKey)] = [{_key(ca.kAudioSubDeviceUIDKey): main_uid}]
         err, agg_id = ca.AudioHardwareCreateAggregateDevice(aggregate, None)
         if err:
-            self.close()
             raise OSError(f"could not create the system audio device (Core Audio error {err})")
         self._agg_id = agg_id
 
@@ -113,35 +155,37 @@ class SystemAudioTap:
         for i, d in enumerate(sd.query_devices()):
             if d["name"] == DEVICE_NAME and d["max_input_channels"] > 0:
                 self.device_index, self.samplerate = i, int(d["default_samplerate"])
-                break
-        else:
-            self.close()
-            raise OSError("the system audio device did not appear")
-        return self
+                self.channels = int(d["max_input_channels"])
+                return
+        raise OSError("the system audio device did not appear")
 
     def __call__(self, stop):
         import sounddevice as sd
         resampler = StreamResampler(self.samplerate, SAMPLE_RATE)
-        with sd.InputStream(device=self.device_index, channels=2, samplerate=self.samplerate,
+        with sd.InputStream(device=self.device_index, channels=self.channels, samplerate=self.samplerate,
                             dtype="float32", blocksize=BLOCK) as stream:
             while not stop.is_set():
                 if stream.read_available < BLOCK:   # never block in read(): a tap that delivers nothing
                     stop.wait(0.01)                 # (permission pending or off) must still notice stop
                     continue
                 chunk, _ = stream.read(BLOCK)
-                yield resampler.process(chunk.mean(axis=1))
+                # The tap is the device's last stream: whatever comes before it is a microphone of the output device.
+                yield resampler.process(chunk[:, -TAP_CHANNELS:].mean(axis=1))
 
     def close(self):
         try:
             import CoreAudio as ca
         except ImportError:
             return
-        if self._agg_id is not None:
-            ca.AudioHardwareDestroyAggregateDevice(self._agg_id)
-            self._agg_id = None
+        self._close_aggregate(ca)
         if self._tap_id is not None:
             ca.AudioHardwareDestroyProcessTap(self._tap_id)
             self._tap_id = None
+
+    def _close_aggregate(self, ca):
+        if self._agg_id is not None:
+            ca.AudioHardwareDestroyAggregateDevice(self._agg_id)
+            self._agg_id = None
 
 
 def dry_run(seconds=1.0, tap_factory=SystemAudioTap, grace=1.0):

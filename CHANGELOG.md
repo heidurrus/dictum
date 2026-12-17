@@ -13,6 +13,7 @@ Dictum is a recorder for meetings and whispers again, and your AI apps can read 
 - Settings → Storage offers to delete the speech and index models this version no longer uses.
 - Recaps and whispers are written for anyone, not for a business analyst. Claude recaps use Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5.
 - Telling speakers apart installs its package the first time you use it, so a fresh setup is lighter. Long recordings no longer need a Hugging Face token; only telling speakers apart does.
+- **Fixed: with a headset, recording a call could spoil your own sound for the others.** To hear the call, Dictum also opened the headset's microphone a second time, next to the call app. Now the headset stays out of it. The same mistake could put your own voice into the other side's lines.
 - Fixed: opening a project file that contains recordings failed. If the Apple GPU can't run the speech model, the work moves to the CPU instead of failing.
 
 ## 5.0.10 (2026-10-15)
