@@ -2,11 +2,11 @@
 
 Dictum is a desktop app that records your meetings and your whispers and turns them into text on your own computer.
 Record a call and watch the transcript appear; take notes next to it; get a recap. Say a task or an idea out loud and it
-lands in your inbox with its due date. Then connect Claude, and it can search and read all of it. The interface is in
+lands in your inbox with its due date. Then connect Claude, Cursor or another AI app over MCP, and it can search and read all of it. The interface is in
 Russian and English, light and dark.
 
 ```
-record / whisper / import → transcript on your machine → notes and recap → your own Claude reads it over MCP
+record / whisper / import → transcript on your machine → notes and recap → your AI app reads it over MCP
 ```
 
 ## Download
@@ -32,13 +32,13 @@ The website is **[getdictum.app](https://getdictum.app)**.
 |---|---|
 | **Meetings** | The home page: every recording, import and text of the project, searchable by title and transcript. Record a call (microphone and system audio on separate tracks) and watch the transcript appear as people speak; take Markdown notes that save themselves; get a recap in one of three styles (brief, point by point, actions) that updates with new lines; pause, resume, and auto-stop after minutes of silence. Import audio, video, Teams and Zoom transcripts, text and emails. |
 | **Whisper** | Say a task, note, reminder or idea. It is transcribed locally, sorted (kind, due date, the project it belongs to) and lands in your inbox. Reminders arrive as system notifications. On macOS ⌥ Space starts it from any app. |
-| **Claude** | Settings → Claude connects Claude Desktop to Dictum's local MCP server in one click; Claude Code and other MCP apps get a line to copy. |
+| **MCP** | A local MCP server. Settings → MCP connects Claude Desktop, Cursor, VS Code (Copilot) and ChatGPT / Codex with one button each; Claude Code and any other app get a line to copy. |
 | **Skills** | The prompts behind recaps and whispers are editable: make a copy, change it, pick it for one project or for all. |
 
 ⌘K opens commands and search over every page and meeting; keys can be changed in Settings. A project can be saved to one
 file, audio included, and opened on another computer.
 
-## Claude and other AI apps (MCP)
+## The MCP server
 
 `Dictum --mcp` is a local [MCP](https://modelcontextprotocol.io) server over stdin/stdout, started by the AI app itself;
 Dictum does not have to be open. It opens the database read-only and has six tools:
@@ -68,7 +68,7 @@ choose Claude for recaps.
 | Speech recognition | Nothing. Audio never leaves the computer. |
 | Built-in language model | Nothing. Meeting text is processed locally. |
 | Claude for recaps (optional) | Meeting text and notes go to Anthropic, only with your own API key. |
-| Claude and other apps over MCP (optional) | What the app finds for your question goes to that app, only after you connect it. |
+| Apps over MCP (optional) | What the app finds for your question goes to that app, only after you connect it. |
 
 A project marked **local only** makes no network calls for AI at all: no Claude, no silent cloud fallback,
 and MCP apps cannot see it. Settings → Privacy says what goes where, per engine. Recordings are never deleted by

@@ -2,9 +2,9 @@
 
 ## 6.0.0 (2026-12-17)
 
-Dictum is a recorder for meetings and whispers again, and Claude can read what it wrote down.
+Dictum is a recorder for meetings and whispers again, and your AI apps can read what it wrote down.
 
-- **Claude reads your meetings.** Settings → Claude connects Claude Desktop with one button; Claude Code and any other app that speaks MCP get a line to copy. Claude can search what was said and written, list meetings, and read transcripts, notes, recaps and whispers, with names, times and links that open the exact line. It works even when Dictum is closed. It is read-only: nothing can be changed or deleted from there. Projects marked "Local only" are not visible to it at all. What it finds goes to the app that asked, so with Claude it goes to Anthropic.
+- **A local MCP server.** Settings → MCP connects Claude Desktop, Cursor, VS Code (Copilot) and ChatGPT / Codex with one button each; Claude Code and any other app that starts local MCP servers get a line to copy. The app can search what was said and written, list meetings, and read transcripts, notes, recaps and whispers, with names, times and links that open the exact line. It works even when Dictum is closed. It is read-only: nothing can be changed or deleted from there. Projects marked "Local only" are not visible to it at all. What it finds goes to the app that asked, and to its cloud.
 - **New speech model: GigaAM v4.** One model for Russian and English, mixed speech included, with punctuation. It replaces the choice between a Russian and a multilingual model; the first start downloads it (about 490 MB). Kazakh, Uzbek, Kyrgyz and 18 more languages are in GigaAM Multilingual v2 (1.6 GB), an optional download in Settings → Models; with both installed, recording, import and "Transcribe" offer the language.
 - **The business-analysis half is gone**: requirements, documents, the backlog, Jira, Word and Excel export, and the skills behind them. So are Ask, the Library with its graph and labels, the question card during a call and the index model. What is left: Meetings, Whisper, Settings.
 - **Nothing you made is deleted.** Requirements, documents and materials from 5.x stay in the database and on disk, and a project file still carries them; Dictum 5.0.10 shows them. Your own skills for the removed steps stay in their folder.

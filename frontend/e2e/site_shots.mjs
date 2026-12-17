@@ -92,8 +92,8 @@ for (const [transcript, item] of [
   ["Remind me on Friday at ten to send Anna the photos",
    { kind: "remind", title: "Send Anna the photos", text: "on Friday at ten send Anna the photos", due: `${iso(friday)}T10:00` }],
 ]) await json("POST", "/api/whispers", { transcript, items: [{ ...item, project_id: pid }] });
-await json("POST", "/api/mcp/connect");
-step("three whispers; Claude connected");
+for (const app of ["claude", "cursor"]) await json("POST", `/api/mcp/${app}/connect`);
+step("three whispers; two apps connected");
 await seedCtx.close();
 
 // ── Screens ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -109,7 +109,7 @@ const SCREENS = [
     await page.locator(".inspector .recap .md", { hasText: "14 March" }).waitFor();
   }],
   ["whisper", "#/whisper", async page => { await page.locator(".winbox .witem").nth(2).waitFor(); }],
-  ["claude", "#/settings/claude", async page => { await page.locator(".mcp-card .tag.ok").waitFor(); }],
+  ["mcp", "#/settings/mcp", async page => { await page.locator(".mcp-card .tag.ok").nth(1).waitFor(); }],
   ["settings", "#/settings/models", async page => { await page.locator(".asr-card").nth(1).waitFor(); }],
 ];
 const only = process.env.ONLY ? process.env.ONLY.split(",") : null;

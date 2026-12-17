@@ -2,7 +2,8 @@
 
 Usage: DICTUM_DATA_DIR=<tmp> .venv/bin/python frontend/e2e/fake_llm_server.py [port]
 torch and the speech package are stubbed (tests/conftest.py); speech recognition returns one fixed line after ~3 s.
-Claude Desktop's config is looked for in <data>/claude (DICTUM_CLAUDE_CONFIG_DIR), never in the real place.
+The configs of Claude Desktop, Cursor and the rest are looked for in <data>/apps (DICTUM_MCP_APPS_DIR), never in the real
+place; Codex is "not installed".
 """
 import json
 import os
@@ -17,8 +18,9 @@ _data_dir = os.environ.get("DICTUM_DATA_DIR")
 import tests.conftest  # noqa: E402,F401  stubs torch and the speech package (it also points the data dir at a temp folder)
 if _data_dir:
     os.environ["DICTUM_DATA_DIR"] = _data_dir                  # keep the folder the caller chose
-os.environ["DICTUM_CLAUDE_CONFIG_DIR"] = os.path.join(os.environ["DICTUM_DATA_DIR"], "claude")
-os.makedirs(os.environ["DICTUM_CLAUDE_CONFIG_DIR"], exist_ok=True)
+os.environ["DICTUM_MCP_APPS_DIR"] = os.path.join(os.environ["DICTUM_DATA_DIR"], "apps")
+for _app in ("claude", "cursor", "vscode"):
+    os.makedirs(os.path.join(os.environ["DICTUM_MCP_APPS_DIR"], _app), exist_ok=True)
 
 import app as app_module  # noqa: E402
 from core import usage as usage_mod  # noqa: E402

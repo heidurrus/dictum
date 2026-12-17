@@ -20,7 +20,7 @@
     { icon: "sources", label: t("nav.meetings"), keys: [comboLabel(hk.nav1)], run: () => go("/meetings") },
     { icon: "mic", label: t("nav.whisper"), keys: [comboLabel(hk.nav2)], run: () => go("/whisper") },
     { icon: "gear", label: t("nav.settings"), keys: [comboLabel(hk.nav3)], run: () => go("/settings") },
-    { icon: "spark", label: t("mcp.title"), run: () => go("/settings/claude") },
+    { icon: "spark", label: t("set.cat.mcp"), run: () => go("/settings/mcp") },
     { icon: "skills", label: t("nav.skills"), run: () => go("/skills") },
   ]);
   const commands = $derived([

@@ -1,26 +1,26 @@
 // Settings as sections (spec 5.0 C9): open each section → the consent reminder off and on, round-tripping through
 // /settings → rebind ⌥Space to ⌥D and back (a conflict is refused) → the stats row counts a recap that ran → the
-// storage card shows the data folder → Claude: connect, the entry in its config, disconnect. Runs once per interface language.
+// storage card shows the data folder → MCP: connect Cursor, disconnect it. Runs once per interface language.
 // Run: DICTUM_DATA_DIR=$(mktemp -d) python frontend/e2e/fake_llm_server.py 5312 & node frontend/e2e/settings.mjs http://127.0.0.1:5312
 import { chromium } from "playwright-core";
 
 const base = process.argv[2] || "http://127.0.0.1:5098";
 const L = {
   ru: { locale: "ru-RU", title: "Настройки", meeting: "Созвон про заявки",
-        sections: ["Проект", "Claude", "Модели", "Приватность", "Хранилище", "Запись", "Горячие клавиши", "Интерфейс", "Система"],
+        sections: ["Проект", "MCP", "Модели", "Приватность", "Хранилище", "Запись", "Горячие клавиши", "Интерфейс", "Система"],
         whisper: "Шепнуть", change: "Изменить", conflict: /уже назначено: Записать встречу/,
         week: "Неделя", month: "Месяц", storage: "Папка данных",
-        connect: "Подключить", disconnect: "Отключить", restart: "Перезапустите Claude Desktop", hidden: "Текущий проект тоже скрыт" },
+        connect: "Подключить", disconnect: "Отключить", restart: "Перезапустите Cursor", hidden: "Текущий проект тоже скрыт" },
   en: { locale: "en-US", title: "Settings", meeting: "Requests call",
-        sections: ["Project", "Claude", "Models", "Privacy", "Storage", "Recording", "Shortcuts", "Interface", "System"],
+        sections: ["Project", "MCP", "Models", "Privacy", "Storage", "Recording", "Shortcuts", "Interface", "System"],
         whisper: "Whisper", change: "Change", conflict: /already used by: Record a meeting/,
         week: "Week", month: "Month", storage: "Data folder",
-        connect: "Connect", disconnect: "Disconnect", restart: "Restart Claude Desktop", hidden: "The current project is hidden too" },
+        connect: "Connect", disconnect: "Disconnect", restart: "Restart Cursor", hidden: "The current project is hidden too" },
 };
 // ⌥ and ⌘ on a Mac, Alt and Ctrl elsewhere.
 const MAC = process.platform === "darwin";
 const KEY = { space: MAC ? "⌥Space" : "Alt+Space", d: MAC ? "⌥D" : "Alt+D", cmd: MAC ? "Meta" : "Control" };
-const IDS = ["project", "claude", "models", "privacy", "storage", "record", "keys", "interface", "system"];
+const IDS = ["project", "mcp", "models", "privacy", "storage", "record", "keys", "interface", "system"];
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const errors = [];
@@ -124,23 +124,26 @@ for (const [lang, s] of Object.entries(L)) {
   await page.getByText(s.storage, { exact: true }).first().waitFor();
   step("storage card shows " + storage.path);
 
-  // Claude → connect writes one entry into Claude Desktop's config, disconnect takes it out; a "local only" project is said
-  // to be hidden.
-  await page.goto(base + "/#/settings/claude");
-  const mcp = page.locator(".mcp-card");
-  await mcp.getByRole("button", { name: s.connect, exact: true }).click();
-  await mcp.locator(".restart", { hasText: s.restart }).waitFor();
-  const conf = await json("/api/mcp");
-  if (!conf.connected || !conf.config.includes('"--mcp"')) throw new Error("not connected: " + JSON.stringify(conf));
+  // MCP → each app has its own button: connecting one leaves the others; an app that is not here has none; a "local only"
+  // project is said to be hidden.
+  await page.goto(base + "/#/settings/mcp");
+  const app = id => page.locator(`.mcp-app[data-app="${id}"]`);
+  const connected = async () => (await json("/api/mcp")).apps.filter(a => a.connected).map(a => a.id).join();
+  for (const id of ["claude", "cursor", "vscode"]) await app(id).getByRole("button", { name: s.connect, exact: true }).waitFor();
+  if (await app("codex").getByRole("button").count()) throw new Error("a button for an app that is not installed");
+  await app("cursor").getByRole("button", { name: s.connect, exact: true }).click();
+  await app("cursor").locator(".restart", { hasText: s.restart }).waitFor();
+  if (await connected() !== "cursor") throw new Error("connected: " + await connected());
   await page.locator('.snippet[data-snippet="cli"]', { hasText: "claude mcp add --scope user dictum" }).waitFor();
-  await mcp.getByRole("button", { name: s.disconnect, exact: true }).click();
-  await mcp.getByRole("button", { name: s.connect, exact: true }).waitFor();
-  if ((await json("/api/mcp")).connected) throw new Error("still connected");
+  await page.locator('.snippet[data-snippet="config"]', { hasText: '"--mcp"' }).waitFor();
+  await app("cursor").getByRole("button", { name: s.disconnect, exact: true }).click();
+  await app("cursor").getByRole("button", { name: s.connect, exact: true }).waitFor();
+  if (await connected()) throw new Error("still connected: " + await connected());
   await page.request.patch(`${base}/api/projects/${made.id}`, { data: { local_only: true } });
   await page.reload();
   await page.getByText(s.hidden).waitFor();
   await page.request.patch(`${base}/api/projects/${made.id}`, { data: { local_only: false } });
-  step("Claude connects and disconnects with one button; a local-only project is hidden");
+  step("MCP: an app connects and disconnects with one button; a local-only project is hidden");
 
   // The project picker → "Архивировать" asks first, archives this project and switches to another; Restore brings it back.
   await page.request.post(base + "/api/projects", { data: { name: `Запасной e2e ${lang}` } });   // archiving needs another

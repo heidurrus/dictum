@@ -4,7 +4,7 @@
   import Page from "../components/Page.svelte";
   import LocalModel from "../components/LocalModel.svelte";
   import SettingsModels from "../components/SettingsModels.svelte";
-  import SettingsClaude from "../components/SettingsClaude.svelte";
+  import SettingsMcp from "../components/SettingsMcp.svelte";
   import SettingsStorage from "../components/SettingsStorage.svelte";
   import SettingsHotkeys from "../components/SettingsHotkeys.svelte";
   import Icon from "../components/Icon.svelte";
@@ -63,7 +63,7 @@
   }
 
   // ── sections ──
-  const ALL = [["project", "cube"], ["claude", "spark"], ["models", "wave"], ["privacy", "lock"], ["storage", "folder"], ["record", "mic"],
+  const ALL = [["project", "cube"], ["mcp", "spark"], ["models", "wave"], ["privacy", "lock"], ["storage", "folder"], ["record", "mic"],
                ["keys", "bolt"], ["interface", "sun"], ["system", "info"]];
   const sections = $derived(ALL.filter(([id]) => id !== "project" && id !== "privacy" || currentProject()));
   const sec = $derived(sections.some(([id]) => id === app.route.section) ? app.route.section : sections[0][0]);
@@ -128,8 +128,8 @@
           </div>
         </div>
 
-      {:else if sec === "claude"}
-        <SettingsClaude />
+      {:else if sec === "mcp"}
+        <SettingsMcp />
 
       {:else if sec === "models" && s}
         <SettingsModels {s} {save} />

@@ -22,7 +22,7 @@ from core import asr_models, longform
 from flask import Flask, request, jsonify, send_file, send_from_directory
 
 from core.ffmpeg import ensure_ffmpeg_on_path
-from core import audio_devices, claude_connect, live as live_mod, macos_audio, settings
+from core import audio_devices, live as live_mod, macos_audio, mcp_connect, settings
 from core.summarize import SummaryError
 from core import notes as meeting_notes, summarize as summarize_mod
 from core import whisper as whisper_mod
@@ -1334,12 +1334,12 @@ def api_jobs():
     return jsonify({"jobs": out, "recording": rec if rec and rec.get("recording") else None})
 
 
-# ── Claude and other AI apps: the local MCP server (core/mcp_server.py runs as their own process) ──
+# ── AI apps: the local MCP server (core/mcp_server.py runs as their own process) ──
 
 def _mcp_call(fn):
     try:
         return jsonify(fn())
-    except claude_connect.ConnectError as e:
+    except mcp_connect.ConnectError as e:
         return jsonify({"error": str(e), "code": e.code}), 400
     except OSError as e:
         return jsonify({"error": str(e), "code": "unwritable"}), 500
@@ -1347,18 +1347,13 @@ def _mcp_call(fn):
 
 @app.route("/api/mcp")
 def api_mcp():
-    return _mcp_call(lambda: {**claude_connect.status(), "hidden_projects": sum(p["local_only"] for p in library.list_projects())})
+    return _mcp_call(lambda: {**mcp_connect.status(), "hidden_projects": sum(p["local_only"] for p in library.list_projects())})
 
 
-@app.route("/api/mcp/connect", methods=["POST"])
-def api_mcp_connect():
-    """Settings → Claude → Подключить: one entry in Claude Desktop's config."""
-    return _mcp_call(claude_connect.connect)
-
-
-@app.route("/api/mcp/disconnect", methods=["POST"])
-def api_mcp_disconnect():
-    return _mcp_call(claude_connect.disconnect)
+@app.route("/api/mcp/<app_id>/<any(connect, disconnect):action>", methods=["POST"])
+def api_mcp_app(app_id, action):
+    """Settings → MCP → Подключить / Отключить: one entry in that app's own config."""
+    return _mcp_call(lambda: getattr(mcp_connect, action)(app_id))
 
 
 # ── First run (5.0 C8): onboarding state, permissions, discovery ─────────────

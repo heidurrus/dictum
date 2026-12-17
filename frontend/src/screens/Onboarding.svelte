@@ -141,7 +141,7 @@
     ["mic", t("onb.done.rec"), t("onb.done.rec_d", { key: comboLabel(hk.record) })],
     ["sources", t("nav.meetings"), t("onb.done.meetings_d")],
     ["bell", t("nav.whisper"), t("onb.done.whisper_d", { key: comboLabel(hk.whisper) })],
-    ["spark", t("mcp.title"), t("onb.done.claude_d")],
+    ["spark", t("set.cat.mcp"), t("onb.done.mcp_d")],
     ["gear", t("nav.settings"), t("onb.done.settings_d")],
   ]);
 
