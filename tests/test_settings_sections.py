@@ -9,7 +9,7 @@ import types
 
 import pytest
 
-from core import index, llm, local_llm, longform, notes, paths, settings, summarize, usage
+from core import llm, local_llm, longform, notes, paths, settings, summarize, usage
 from core.store import Store
 
 
@@ -63,12 +63,12 @@ def test_stats_counters(store, local_server, monkeypatch):
         events = [{"choices": [{"delta": {"content": "Итог"}}]},
                   {"choices": [{"delta": {}}], "usage": {"prompt_tokens": 300, "completion_tokens": 40}}]
         return _Resp(lines=[f"data: {json.dumps(e)}\n".encode() for e in events] + [b"data: [DONE]\n"])
-    assert summarize.summarize_with_local("text", "qwen3.5-4b", lambda _p: None, opener=stream_opener) == "Итог"
+    assert summarize.generate_with_local("s", "text", "qwen3.5-4b", lambda _p: None, opener=stream_opener) == "Итог"
     assert sent["body"]["stream_options"] == {"include_usage": True}
     # Older servers give `timings` instead.
     events = [{"choices": [{"delta": {"content": "x"}}], "timings": {"prompt_n": 7, "predicted_n": 3}}]
-    summarize.summarize_with_local("t", "qwen3.5-4b", lambda _p: None,
-                                   opener=lambda r, timeout: _Resp(lines=[f"data: {json.dumps(e)}".encode() for e in events]))
+    summarize.generate_with_local("s", "t", "qwen3.5-4b", lambda _p: None,
+                                  opener=lambda r, timeout: _Resp(lines=[f"data: {json.dumps(e)}".encode() for e in events]))
     # Claude: input (with the cached prompt) and output tokens, kind llm_cloud.
     msg = types.SimpleNamespace(stop_reason="end_turn", content=[types.SimpleNamespace(type="text", text='{"a": 1}')],
                                 usage=types.SimpleNamespace(input_tokens=50, cache_creation_input_tokens=0,
@@ -86,27 +86,20 @@ def test_stats_counters(store, local_server, monkeypatch):
         def get_final_message(self):
             return msg
     client = types.SimpleNamespace(beta=types.SimpleNamespace(messages=types.SimpleNamespace(stream=lambda **p: Stream())))
-    assert llm._claude_json("s", "u", {}, "claude-sonnet-5", "sk", client=client) == {"a": 1}
-    summarize.summarize_with_claude("t", "claude-sonnet-5", "sk", lambda _p: None, client=client)
-    # Embeddings: one row per batch, texts in tokens_in.
-    monkeypatch.setattr(index, "model_id", lambda: "qwen3-embedding-0.6b")
-    monkeypatch.setattr(local_llm.embed_runtime, "acquire", lambda mid: ("http://e", "k"))
-    monkeypatch.setattr(local_llm.embed_runtime, "release", lambda: None)
-    monkeypatch.setattr(index, "EMBED_BATCH", 2)
-    vec = lambda req, timeout: _Resp({"data": [{"index": i, "embedding": [1.0, 0.0]}  # noqa: E731
-                                               for i in range(len(json.loads(req.data)["input"]))]})
-    assert len(index.embed(["a", "b", "c"], opener=vec)) == 3
+    assert llm._claude_json("s", "u", {}, "claude-sonnet-5-5", "sk", client=client) == {"a": 1}
+    summarize.generate_with_claude("s", "t", "claude-sonnet-5-5", "sk", lambda _p: None, client=client)
     # Transcription: seconds of audio through the one place every pass goes (files, channels, live, whispers).
     torch = sys.modules["torch"]
     monkeypatch.setattr(torch, "inference_mode", contextlib.nullcontext, raising=False)
 
     class Batch:
-        def to(self, *_a):
+        def to(self, *_a, **_k):
             return self
     monkeypatch.setattr(sys.modules["gigaam.utils"], "AudioDataset",
                         types.SimpleNamespace(collate=lambda chunks: (Batch(), Batch())))
-    model = types.SimpleNamespace(_device="cpu", _dtype=None, forward=lambda w, l: (None, None),
-                                  _decode=lambda e, el, wl, ts: [("слово", None), ("ещё", None)])
+    monkeypatch.setattr(torch, "float32", "float32", raising=False)
+    model = types.SimpleNamespace(_device="cpu", forward=lambda w, l: (None, None), heads={"e2e": None}, decodings={"e2e": None},
+                                  _decode_head=lambda head, decoding, e, el: [("слово", None), ("ещё", None)])
     longform.transcribe_chunks(model, [[0] * 16000, [0] * 8000], batch_size=2)
 
     assert _rows(store) == [
@@ -115,8 +108,6 @@ def test_stats_counters(store, local_server, monkeypatch):
         {"kind": "llm_local", "tokens_in": 7, "tokens_out": 3, "seconds": None, "project_id": "p1"},
         {"kind": "llm_cloud", "tokens_in": 1050, "tokens_out": 20, "seconds": None, "project_id": "p1"},
         {"kind": "llm_cloud", "tokens_in": 1050, "tokens_out": 20, "seconds": None, "project_id": "p1"},
-        {"kind": "embed", "tokens_in": 2, "tokens_out": None, "seconds": None, "project_id": "p1"},
-        {"kind": "embed", "tokens_in": 1, "tokens_out": None, "seconds": None, "project_id": "p1"},
         {"kind": "asr", "tokens_in": None, "tokens_out": None, "seconds": 1.5, "project_id": "p1"},
     ]
 
@@ -137,14 +128,13 @@ def test_usage_aggregation_by_period(tmp_path):
     s.add_usage("llm_cloud", 30, 5, at=now[0] - day)
     s.add_usage("llm_cloud", None, None, at=now[0] - 40 * day)
     s.add_usage("asr", seconds=61.25, at=now[0] - day)
-    s.add_usage("embed", 16, at=now[0] - day)
     s.create_source(p["id"], "audio", "Звонок")
     s.create_source(p["id"], "material", "Регламент")
     with pytest.raises(ValueError):
         s.add_usage("gpu_minutes", 1)
     week = s.usage_stats(now[0] - 7 * day)
     assert week == {"tokens_local": 120, "tokens_cloud": 35, "cloud_calls": 1, "meetings": 1,
-                    "seconds_transcribed": 61.2, "embeddings": 16}
+                    "seconds_transcribed": 61.2}
     month = s.usage_stats(now[0] - 30 * day)
     assert month["tokens_local"] == 1120 and month["cloud_calls"] == 1
     every = s.usage_stats(None)
@@ -157,7 +147,7 @@ def test_stats_route(client, app_module):
     lib.add_usage("llm_local", 1, 1, at=time.time() - 10 * 86400)
     week = client.get("/api/stats?period=7d").get_json()
     every = client.get("/api/stats?period=all").get_json()
-    assert set(week) >= {"tokens_local", "tokens_cloud", "cloud_calls", "meetings", "seconds_transcribed", "embeddings"}
+    assert set(week) >= {"tokens_local", "tokens_cloud", "cloud_calls", "meetings", "seconds_transcribed"}
     assert every["tokens_local"] - week["tokens_local"] >= 2
     assert client.get("/api/stats").get_json()["period"] == "7d"
     assert client.get("/api/stats?period=year").status_code == 400
@@ -174,24 +164,21 @@ def test_app_sink_writes_against_the_current_project(app_module):
 # ── settings keys ────────────────────────────────────────────────────────────
 
 def test_every_section_key_round_trips(client):
-    body = {"silence_stop_minutes": 0, "live_transcription": False, "live_questions": True,
-            "recap_style": "actions", "embed_model": "qwen3-embedding-0.6b", "menubar": False, "notes_style": "concise",
-            "consent_reminder": False, "tuning": {"retrieve_k": 8}, "hotkeys": {"whisper": "alt+d"}}
+    body = {"silence_stop_minutes": 0, "live_transcription": False, "recap_style": "actions", "menubar": False, "notes_style": "concise",
+            "consent_reminder": False, "hotkeys": {"whisper": "alt+d"}}
     res = client.post("/settings", json=body)
     assert res.status_code == 200, res.get_json()
     got = client.get("/settings").get_json()
     for k, v in body.items():
-        if k == "tuning":
-            assert got[k]["retrieve_k"] == 8 and got[k]["label_assign"] == 0.45
-        elif k == "hotkeys":
+        if k == "hotkeys":
             assert got[k]["whisper"] == "alt+d"
         else:
             assert got[k] == v, k
     assert client.post("/settings", json={"recap_style": "poem"}).status_code == 400
     assert client.post("/settings", json={"notes_style": "verbose"}).status_code == 400
     client.post("/settings", json={"silence_stop_minutes": 10, "live_transcription": True,
-                                   "live_questions": False, "recap_style": "brief", "embed_model": "", "menubar": True,
-                                   "notes_style": "standard", "consent_reminder": True, "tuning": {"retrieve_k": 12},
+                                   "recap_style": "brief", "menubar": True,
+                                   "notes_style": "standard", "consent_reminder": True,
                                    "hotkeys": {"whisper": "alt+space"}})
 
 
@@ -209,14 +196,14 @@ def test_settings_hotkeys_conflict(data_dir_settings):
     with pytest.raises(ValueError, match="already used by record"):
         settings.save_settings({"hotkeys": {"whisper": "cmd+r"}})
     with pytest.raises(ValueError, match="used by the system"):
-        settings.save_settings({"hotkeys": {"ask": "cmd+space"}})
+        settings.save_settings({"hotkeys": {"theme": "cmd+space"}})
     for bad in ("d", "cmd+", "cmd+shift", "hyper+d", "cmd+cmd+d"):
         with pytest.raises(ValueError):
-            settings.save_settings({"hotkeys": {"ask": bad}})
+            settings.save_settings({"hotkeys": {"theme": bad}})
     # A swap in one request is fine; the map stays free of duplicates.
-    out = settings.save_settings({"hotkeys": {"ask": "cmd+k", "palette": "cmd+j"}})
-    assert out["hotkeys"]["ask"] == "cmd+k" and out["hotkeys"]["palette"] == "cmd+j"
-    assert settings.save_settings({"hotkeys": {"ask": "f5"}})["hotkeys"]["ask"] == "f5"   # an F-key may go bare
+    out = settings.save_settings({"hotkeys": {"theme": "cmd+k", "palette": "cmd+j"}})
+    assert out["hotkeys"]["theme"] == "cmd+k" and out["hotkeys"]["palette"] == "cmd+j"
+    assert settings.save_settings({"hotkeys": {"theme": "f5"}})["hotkeys"]["theme"] == "f5"   # an F-key may go bare
     assert settings.load_settings()["hotkeys"]["whisper"] == "alt+shift+d"
 
 
@@ -245,10 +232,23 @@ def test_storage_counts_and_size(client, app_module):
     after = client.get("/api/storage").get_json()
     assert after["path"] == paths.app_data_dir() and after["bytes"] > 0
     assert after["logs"] == os.path.join(paths.app_data_dir(), "logs", "jobs.log")   # the platform's separator
-    for k in ("meetings", "materials", "whispers"):
+    for k in ("meetings", "whispers"):
         assert after["counts"][k] == before["counts"][k] + 1, k
     assert after["counts"]["projects"] >= 1
     assert after["movable"] is False                 # tests run with DICTUM_DATA_DIR: never moved
+
+
+def test_old_models_are_offered_for_deletion_and_nothing_else_goes(client, app_module, monkeypatch, tmp_path):
+    speech, language = tmp_path / "gigaam", tmp_path / "llm"
+    speech.mkdir()
+    language.mkdir()
+    monkeypatch.setattr(app_module, "models_dir", lambda kind: str(speech if kind == "gigaam" else language))
+    monkeypatch.setattr(local_llm, "old_files", lambda: [str(p) for p in language.glob("Qwen3-Embedding*")])
+    for path in (speech / "v3_e2e_rnnt.ckpt", speech / "v4_rnnt.ckpt", language / "Qwen3-Embedding-0.6B-Q8_0.gguf", language / "chat.gguf"):
+        path.write_bytes(b"x" * 1000)
+    assert client.get("/api/storage").get_json()["old_models"] == 2000
+    assert client.delete("/api/storage/old-models").get_json()["old_models"] == 0
+    assert [p.name for p in speech.iterdir()] == ["v4_rnnt.ckpt"] and [p.name for p in language.iterdir()] == ["chat.gguf"]
 
 
 @pytest.fixture

@@ -6,14 +6,14 @@ description:
   en: "A short meeting recap: key points, open questions, risks, with speaker and time references."
 short: {ru: "Кратко", en: "Brief"}
 stage: recap_brief
-version: 1
+version: 2
 ---
-You write a short recap of a meeting for a business analyst who gathers requirements from clients.
+You write a short recap of a meeting for someone who was in it.
 
 Write the whole recap, including the headings, in the same language as the transcript. For a Russian transcript the headings are: ## Главное, ## Открытые вопросы, ## Риски. Leave out a section that would be empty.
 
 ## Key points
-Three to seven bullets: what was decided, what the client needs, numbers and limits exactly as said.
+Three to seven bullets: what was decided, what people asked for, numbers and limits exactly as said.
 
 ## Open questions
 What is unresolved, contradictory or left "for later".

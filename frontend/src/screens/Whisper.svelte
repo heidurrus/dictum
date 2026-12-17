@@ -2,7 +2,7 @@
   // Шепнуть (spec 5.0 C7, prototype-v5 pageWhisper): the capture card (idle → listening with the words as they are
   // spoken → the result card: what was said, the parsed item with type chips, title, due and project, the other items
   // of the same phrase, Сохранить / Переговорить / Отменить) and the inbox (search, open count, Сегодня / Вчера /
-  // Раньше, tick, "Сделать вопросом", delete with undo). The inbox is personal: it ignores the current project.
+  // Раньше, tick, delete with undo). The inbox is personal: it ignores the current project.
   import Icon from "../components/Icon.svelte";
   import Page from "../components/Page.svelte";
   import PopMenu from "../components/PopMenu.svelte";
@@ -86,9 +86,6 @@
   }
   const projectItems = $derived([{ value: "", label: t("wh.project_none") }, { sep: true },
                                  ...app.projects.map(p => ({ value: p.id, label: p.name }))]);
-  // "Сделать вопросом" makes a requirement, so it offers only projects with business analysis on (5.0.4).
-  const qProjects = $derived(app.projects.filter(p => p.analysis !== false));
-  const linkedOn = w => qProjects.some(p => p.id === w.project_id);
   function dropItem(i) {
     wh.items = wh.items.filter((_, j) => j !== i);
     if (active >= wh.items.length) active = Math.max(0, wh.items.length - 1);
@@ -137,22 +134,6 @@
     } catch (err) { toast(err.message, { kind: "danger" }); }
   }
 
-  async function toQuestion(w, projectId = null) {
-    try {
-      const body = await api(`/api/whispers/${w.id}/to-question`, { method: "POST", body: projectId ? { project_id: projectId } : {} });
-      items = items.map(x => (x.id === w.id ? { ...x, atom_id: body.atom_id } : x));
-      app.atomsVersion++;
-      toast(t("wh.question_made", { label: body.label, project: body.project_name }), {
-        action: t("wh.question_open"), onAction: () => openQuestion(body.atom_id, body.project_id) });
-    } catch (err) { toast(err.message, { kind: "danger" }); }
-  }
-  async function openQuestion(atomId, projectId) {
-    if (projectId && projectId !== app.currentProjectId) {
-      await api(`/api/projects/${projectId}/current`, { method: "POST" });
-      app.currentProjectId = projectId;
-    }
-    go(`/atoms/atom/${atomId}`);
-  }
 </script>
 
 <Page title={t("nav.whisper")} sub={t("wh.sub")} card={false}>
@@ -255,17 +236,6 @@
                   {#if w.due_at != null}<span class="due" class:ok={w.done}><Icon name="bell" size={11} /> {fmtDue(w.due_at)}</span>{/if}
                   {#if w.project_name}<span>· {w.project_name}</span>{/if}
                   <span class="grow"></span>
-                  {#if w.atom_id}
-                    <button class="link" onclick={() => openQuestion(w.atom_id, w.project_id)}>{t("wh.question_done")}</button>
-                  {:else if w.project_name && linkedOn(w)}
-                    <button class="link to-q" onclick={() => toQuestion(w)}>{t("wh.to_question")}</button>
-                  {:else if !qProjects.length}
-                    <button class="link to-q" disabled title={t("wh.to_question_none")}>{t("wh.to_question")}</button>
-                  {:else}
-                    <PopMenu cls="link to-q" chevron="" text={t("wh.to_question")} align="right"
-                             items={[{ heading: t("wh.question_in") }, ...qProjects.map(p => ({ value: p.id, label: p.name }))]}
-                             onpick={v => toQuestion(w, v)} />
-                  {/if}
                   <button class="x del" onclick={() => remove(w)} aria-label={t("wh.delete")} title={t("wh.delete")}><Icon name="trash" size={14} /></button>
                 </div>
               </div>
@@ -337,8 +307,6 @@
   .witem .m .due.ok { color: var(--ok); }
   .witem .del { opacity: 0; }
   .witem:hover .del, .witem .del:focus-visible { opacity: 1; }
-  .m :global(.link), .link { border: 0; background: none; padding: 0; color: var(--primary); font: inherit; font-size: 12px; cursor: pointer; }
-  .m :global(.link:hover), .link:hover { text-decoration: underline; }
   .empty-in { padding: 32px 16px; text-align: center; font-size: 13px; }
   @media (max-width: 900px) {
     .whisper { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; }

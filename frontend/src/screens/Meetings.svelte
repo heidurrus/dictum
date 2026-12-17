@@ -1,5 +1,5 @@
 <script>
-  // Встречи (spec 5.0 C2, prototype-v5 pageMeetings): the home page. The pipeline strip, the meeting list
+  // Встречи (spec 5.0 C2, prototype-v5 pageMeetings): the home page. The meeting list
   // (search, sort) and the details panel (tabs, in-place rename). Hosts the import picker, the window-wide
   // drop zone, the recording consent sheet and the microphone choice.
   import { keyOf } from "../lib/keys.js";
@@ -9,13 +9,12 @@
   import FirstRun from "../components/FirstRun.svelte";
   import Recap from "../components/Recap.svelte";
   import MeetingLang from "../components/MeetingLang.svelte";
+  import TranscribeButton from "../components/TranscribeButton.svelte";
   import { api } from "../lib/api.js";
   import { cap, importFiles, transcribeSaved, loadMics, askThenRecord, confirmConsent, stopRecording } from "../lib/capture.svelte.js";
-  import { extractAtoms } from "../lib/atoms.js";
-  import { nextStep } from "../lib/next.js";
   import { fmtDate, fmtTime, renderMarkdown, speakerClass, speakerDisplay } from "../lib/format.js";
   import { audioLabel, fmtBytes, saveAudio } from "../lib/audio.js";
-  import { app, t, go, loadSources, toast, rememberSource, currentProject, saveOptions, analysisOn, asrModelFor, projectAsrLang } from "../lib/state.svelte.js";
+  import { app, t, go, loadSources, toast, rememberSource, currentProject, saveOptions, asrModelFor, asrLangs } from "../lib/state.svelte.js";
 
   let selectedId = $state(null);
   let query = $state("");
@@ -64,7 +63,6 @@
   const people = s => (s.people ? s.people.split(", ").map(l => speakerDisplay(l, null, t)).join(", ") : "");
   function stateOf(s) {
     if (s.status === "recording") return { cls: "rec", text: t("rec.recording"), dot: true };
-    if (app.extracting[s.id]) return { cls: "prim", text: t("src.st.extracting") };
     if (s.status === "processing") return { cls: "warn", text: app.jobs[s.id] ? t("meet.st.processing", { p: Math.round(app.jobs[s.id].progress || 0) }) : t("meet.st.processing_q") };
     if (s.status === "failed") return { cls: "danger", text: t("src.st.failed"), tip: s.error || "" };
     if (s.status === "recorded") return { cls: "", text: t("meet.st.raw") };
@@ -74,50 +72,19 @@
   function open(id) { rememberSource(id); go(`/meeting/${id}`); }
   function pick(id) { if (id !== selectedId) { selectedId = id; tab = "summary"; } }
 
-  // ── header and strip ──────────────────────────────────────────────────────
+  // ── header ──────────────────────────────────────────────────────
   const project = $derived(currentProject());
-  // Business analysis off (5.0.4): a meeting recorder, so no pipeline strip, requirement counts, tab or extraction.
-  const ba = $derived(analysisOn());
-  const s = $derived(app.status);
-  const next = $derived(nextStep());
-  const sub = $derived([project?.name || "", t("meet.count", { n: app.sources.length }),
-    ba ? t("src.atoms_n", { n: s?.atoms?.total || 0 }) : ""].filter(Boolean).join(" · "));
-  // The same states and words the old overview pipeline used; the chip the next step points at is marked.
-  const stages = $derived(!s || !ba ? [] : [
-    { key: "meetings", path: "/meetings", name: t("nav.meetings"), ring: !s.sources ? "" : s.processing ? "active" : "done", p: s.processing ? 50 : 100,
-      text: !s.sources ? t("ov.s.sources_none") : s.processing ? t("ov.s.sources_run", { n: s.processing, all: s.sources }) : t("ov.s.sources", { n: s.sources }) },
-    { key: "atoms", path: "/atoms", name: t("nav.atoms"), ring: !s.atoms.total ? "" : s.atoms.review ? "active" : s.atoms.conflicts ? "stale" : "done",
-      p: s.atoms.total ? Math.round(100 * (s.atoms.total - s.atoms.review) / s.atoms.total) : 0,
-      text: !s.atoms.total ? t("ov.s.atoms_none") : t("ov.s.atoms", { n: s.atoms.review, accepted: s.atoms.accepted })
-            + (s.atoms.conflicts ? " · " + t("nav.st.conflicts", { n: s.atoms.conflicts }) : "") },
-    { key: "document", path: "/document", name: s.document.version ? t("meet.pipe.doc", { v: s.document.version }) : t("meet.pipe.doc_none"),
-      ring: !s.document.version ? "" : (s.document.stale || s.document.others_stale) ? "stale" : s.document.status === "approved" ? "done" : "active", p: 50,
-      text: !s.document.version ? t("ov.s.doc_none") : s.document.stale ? t("next.doc_stale", { n: s.document.changed })
-            : t("ov.s.doc", { n: s.document.count, v: s.document.version }) },
-    { key: "backlog", path: "/backlog", name: t("nav.decomposition"), ring: !s.backlog.items ? "" : s.backlog.stale ? "stale" : "active", p: 100,
-      text: !s.backlog.items ? t("ov.s.bl_none") : s.backlog.stale ? t("next.bl_stale") : t("ov.s.bl", { n: s.backlog.included }) },
-    { key: "export", path: "/export", name: "Jira",
-      ring: !s.export.pushed ? "" : (s.export.stale || s.export.orphans) ? "stale" : "done",
-      p: s.export.pushed ? Math.round(100 * s.export.pushed / (s.export.pushed + s.export.pending)) : 0,
-      text: !s.export.pushed ? t("ov.s.ex_none") : t("ov.s.ex", { n: s.export.pushed }) + (s.export.pending ? " · " + t("ov.s.ex_pending", { n: s.export.pending }) : "") },
-  ]);
-  const nextKey = $derived(!next?.go ? "" : next.go === "/sources" ? "meetings" : next.go.slice(1));
+  const sub = $derived([project?.name || "", t("meet.count", { n: app.sources.length })].filter(Boolean).join(" · "));
 
   // ── the panel ─────────────────────────────────────────────────────────────
-  let detail = $state(null);             // GET /api/sources/<id>: summary, segments, atom marks, audio files
-  let atoms = $state([]);
+  let detail = $state(null);             // GET /api/sources/<id>: summary, segments, audio files
   $effect(() => {
     const id = selectedId, sel = selected;
-    if (!id || !sel) { detail = null; atoms = []; return; }
-    sel.status; sel.has_summary; sel.atom_count; app.atomsVersion;
+    if (!id || !sel) { detail = null; return; }
+    sel.status; sel.has_summary;
     api(`/api/sources/${id}`).then(b => { if (selectedId === id) detail = b; }).catch(() => {});
-    if (sel.status === "ready" && app.currentProjectId && ba)
-      api(`/api/projects/${app.currentProjectId}/atoms?source_id=${id}`)
-        .then(b => { if (selectedId === id) atoms = b.atoms.filter(a => a.status !== "merged"); }).catch(() => {});
-    else atoms = [];
   });
   const cur = $derived(detail && detail.id === selectedId ? detail : null);
-  $effect(() => { if (!ba && tab === "atoms") tab = "summary"; });
 
   // The title is edited in place: blur or Enter saves, Escape puts it back.
   $effect(() => {
@@ -168,7 +135,6 @@
     ({ value: "audio:" + f.id, label: audioLabel(f, all.length), icon: "download", hint: fmtBytes(f.size) })));
   const moreItems = $derived(!selected ? [] : [
     ...(audioItems.length ? [...audioItems, { sep: true }] : []),
-    ...(ba ? [{ value: "extract", label: t("at.extract"), icon: "spark", disabled: selected.status !== "ready" || !!app.extracting[selected.id] }] : []),
     { value: "rename", label: t("sources.rename"), icon: "pencil" },
     { sep: true },
     { value: "delete", label: t("sources.delete"), icon: "trash", danger: true },
@@ -176,8 +142,7 @@
   function more(v) {
     const sel = selected;
     if (!sel) return;
-    if (v === "extract") extractAtoms(sel.id);
-    else if (v === "rename") requestAnimationFrame(startRename);
+    if (v === "rename") requestAnimationFrame(startRename);
     else if (v === "delete") remove(sel);
     else if (v.startsWith("audio:") && cur) { const f = cur.audio_files.find(x => x.id === v.slice(6)); if (f) saveAudio(cur, f); }
   }
@@ -196,48 +161,21 @@
     go(idx == null ? `/meeting/${cur.id}` : `/meeting/${cur.id}/seg/${idx}`);
   }
 
-  // Транскрипт: read-only lines with the quoted spans marked; a search highlights hits and counts them.
+  // Транскрипт: read-only lines; a search highlights hits and counts them.
   let find = $state("");
   $effect(() => { selectedId; find = ""; });
-  const marks = $derived(cur?.atom_marks || {});
   const speakerOrder = $derived(cur ? [...new Set(cur.segments.map(x => x.speaker).filter(Boolean))] : []);
   const needle = $derived(find.trim().toLowerCase());
-  const PREFIX = { functional: "FR", nfr: "NFR", question: "Q", business: "BR", risk: "RSK", current: "AS" };
-  const typeClass = { functional: "fr", nfr: "nfr", question: "q", business: "br", risk: "rsk", current: "as" };
-  function quoteParts(seg) {
-    const list = (marks[seg.idx] || []).filter(m => m.status !== "rejected" && m.quote);
-    const low = seg.text.toLowerCase();
-    const spans = [];
-    for (const m of list) {
-      const i = low.indexOf(m.quote.toLowerCase());
-      if (i >= 0) spans.push([i, i + m.quote.length]);
-    }
-    spans.sort((a, b) => a[0] - b[0]);
-    const out = [];
-    let at = 0;
-    for (const [a, b] of spans) {
-      if (a < at) continue;
-      if (a > at) out.push({ t: seg.text.slice(at, a) });
-      out.push({ t: seg.text.slice(a, b), q: true });
-      at = b;
+  function pieces(seg) {
+    if (!needle) return [{ t: seg.text }];
+    const out = [], low = seg.text.toLowerCase();
+    let at = 0, i;
+    while ((i = low.indexOf(needle, at)) >= 0) {
+      if (i > at) out.push({ t: seg.text.slice(at, i) });
+      out.push({ t: seg.text.slice(i, i + needle.length), h: true });
+      at = i + needle.length;
     }
     if (at < seg.text.length) out.push({ t: seg.text.slice(at) });
-    return out;
-  }
-  function pieces(seg) {
-    const parts = quoteParts(seg);
-    if (!needle) return parts;
-    const out = [];
-    for (const p of parts) {
-      const low = p.t.toLowerCase();
-      let at = 0, i;
-      while ((i = low.indexOf(needle, at)) >= 0) {
-        if (i > at) out.push({ t: p.t.slice(at, i), q: p.q });
-        out.push({ t: p.t.slice(i, i + needle.length), q: p.q, h: true });
-        at = i + needle.length;
-      }
-      if (at < p.t.length) out.push({ t: p.t.slice(at), q: p.q });
-    }
     return out;
   }
   const hitCount = $derived.by(() => {
@@ -277,7 +215,7 @@
   function closeRec() { recOpen = false; recChev?.focus(); }
 
   // ── the record panel: microphone, one line for system audio, the meeting's language, who-said-what ──────
-  // The model list, CPU/GPU and word timestamps live in Settings → Модели only.
+  // The model list, CPU/GPU live in Settings → Модели only.
   const macDesktop = $derived(app.device.desktop && app.health?.platform === "darwin");
   let sysPerm = $state("");              // /api/permissions system_audio, on the macOS desktop only
   let sysHint = $state("");
@@ -327,10 +265,10 @@
 <Page title={t("nav.meetings")} {sub} record={false} card={false}>
   {#snippet actions()}
     <span class="imp-wrap" bind:this={impWrap}>
-      <button class="btn lg outlined imain" onclick={() => fileInput.click()} disabled={cap.uploading} title="⌘O">
+      <button class="btn lg outlined" class:imain={asrLangs().length > 1} onclick={() => fileInput.click()} disabled={cap.uploading} title="⌘O">
         {#if cap.uploading}<span class="spinner"></span>{:else}<Icon name="upload" size={16} />{/if} {t("meet.import")}</button>
-      <button class="btn lg outlined ichev" bind:this={impChev} onclick={() => { impOpen = !impOpen; recOpen = false; }} aria-expanded={impOpen}
-              aria-haspopup="dialog" aria-label={t("meet.imp_options")} title={t("meet.imp_options")} disabled={cap.uploading}><Icon name="chevd" size={14} /></button>
+      {#if asrLangs().length > 1}<button class="btn lg outlined ichev" bind:this={impChev} onclick={() => { impOpen = !impOpen; recOpen = false; }} aria-expanded={impOpen}
+              aria-haspopup="dialog" aria-label={t("meet.imp_options")} title={t("meet.imp_options")} disabled={cap.uploading}><Icon name="chevd" size={14} /></button>{/if}
       {#if impOpen}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div class="menu right rec-pop imp-pop" role="dialog" aria-labelledby="imp-pop-title" tabindex="-1"
@@ -393,16 +331,6 @@
   {/snippet}
 
   <div class="home">
-    {#if stages.length}
-      <nav class="pipe" aria-label={t("nav.pipeline")}>
-        {#each stages as st (st.key)}
-          <button class="step" class:next={st.key === nextKey} onclick={() => go(st.path)} title={st.key === nextKey ? next.title : st.text}>
-            <span class="pring {st.ring}" style="--p: {st.ring ? st.p : 0}"></span>{st.name} <small>· {st.text}</small>
-          </button>
-        {/each}
-      </nav>
-    {/if}
-
     <div class="meetings" class:solo={!app.sources.length}>
       <section class="card list-card" id="t-list" aria-label={t("nav.meetings")}>
         {#if cap.error}
@@ -439,7 +367,6 @@
                 </div>
                 <div class="right">
                   <span class="tag {st.cls}" title={st.tip || undefined}>{#if st.dot}<i class="live-dot"></i>{/if}{st.text}</span>
-                  <span class="num">{m.atoms && ba ? t("meet.reqs_short", { n: m.atoms }) : ""}</span>
                 </div>
               </div>
             {:else}
@@ -460,12 +387,10 @@
             <div class="meta"><span class="num">{fmtDate(selected.created_at, app.lang)}</span>
               {#if selected.duration}<span class="num">{fmtTime(selected.duration)}</span>{/if}
               {#if who}<span>{who}</span>{/if}
-              {#if ba}<span>{t("src.atoms_n", { n: selected.atoms || 0 })}</span>{/if}
               {#if selected.asr_model?.startsWith("multilingual")}<span class="tag ml-tag" title={selected.asr_model}>{t("mlang.multi")}</span>{/if}</div>
           </div>
           <div class="mtabs" role="tablist">
-            {#each [["summary", t("meet.tab.summary")], ["transcript", t("nav.transcript")], ["notes", t("meet.tab.notes")],
-                    ...(ba ? [["atoms", t("nav.atoms")]] : [])] as [k, label] (k)}
+            {#each [["summary", t("meet.tab.summary")], ["transcript", t("meet.tab.transcript")], ["notes", t("meet.tab.notes")]] as [k, label] (k)}
               <button role="tab" class:on={tab === k} aria-selected={tab === k} onclick={() => (tab = k)}>{label}</button>
             {/each}
           </div>
@@ -483,9 +408,7 @@
                 {#if selected.status === "failed" && selected.error}<div class="banner danger"><Icon name="warn" /><span class="grow">{selected.error}</span></div>{/if}
                 <p>{t("meet.raw")}</p>
                 <div class="acts">
-                  <PopMenu cls="btn tonal tr-go" text={t("meet.transcribe")} ariaLabel={t("meet.transcribe")} chevron="chevd"
-                           value={projectAsrLang()} onpick={l => transcribeSaved(selected.id, asrModelFor(l))}
-                           items={["ru", "multi"].map(l => ({ value: l, label: t("mlang." + l), hint: asrModelFor(l) }))} />
+                  <TranscribeButton cls="btn tonal tr-go" text={t("meet.transcribe")} onpick={l => transcribeSaved(selected.id, asrModelFor(l))} />
                   {#if cur?.audio_files?.length}<button class="btn" onclick={saveMainAudio}><Icon name="download" size={14} /> {t("tr.save_audio")}</button>{/if}
                 </div>
               </div>
@@ -503,16 +426,11 @@
               </div>
               {#if cur}
                 {#each cur.segments as seg (seg.idx)}
-                  {@const m = (marks[seg.idx] || []).filter(a => a.status !== "rejected")}
                   <div class="line">
                     <span class="lt num">{seg.start != null ? fmtTime(seg.start) : ""}</span>
                     <div>
                       {#if seg.speaker}<span class="spk {speakerClass(seg.speaker, speakerOrder)}">{speakerDisplay(seg.speaker, seg.speaker_name, t)}</span>{" "}{/if}<span
-                        class="tx">{#each pieces(seg) as p, k (k)}<span class:q={p.q} class:hit={p.h}>{p.t}</span>{/each}</span>
-                      {#if m.length && ba}
-                        <div class="latoms">{#each m as a, k (a.atom_id + ":" + k)}<button class="latom" title={a.statement}
-                            onclick={() => go(`/atoms/atom/${a.atom_id}`)}><span class="type plain {typeClass[a.type]}">{PREFIX[a.type]}</span><span class="trunc">{a.statement}</span></button>{/each}</div>
-                      {/if}
+                        class="tx">{#each pieces(seg) as p, k (k)}<span class:hit={p.h}>{p.t}</span>{/each}</span>
                     </div>
                   </div>
                 {:else}
@@ -527,24 +445,11 @@
                 <div class="empty"><p>{t("nt.empty")}</p>
                   <button class="btn" onclick={() => open(selected.id)}><Icon name="pencil" size={14} /> {t("nt.write")}</button></div>
               {/if}
-            {:else if ba}
-              {#each atoms as a (a.id)}
-                <button class="req" class:rejected={a.status === "rejected"} onclick={() => go(`/atoms/atom/${a.id}`)}>
-                  <span class="type plain {typeClass[a.type]}">{a.rid || PREFIX[a.type]}</span>
-                  <span class="st">{a.statement}</span>
-                  <span class="t3 small">{t("at.st." + a.status)}</span>
-                </button>
-              {:else}
-                <div class="empty"><p>{t("meet.no_atoms")}</p>
-                  {#if !app.extracting[selected.id]}<button class="btn" onclick={() => extractAtoms(selected.id)}>{t("at.extract")}</button>
-                  {:else}<p class="t3 small"><span class="spinner"></span> {app.extracting[selected.id].message}</p>{/if}</div>
-              {/each}
             {/if}
           </div>
           <div class="panel-foot">
             <button class="btn lg primary" onclick={() => open(selected.id)} disabled={selected.status === "processing" && !selected.duration}>
               {t("meet.open")} <Icon name="arrow" size={14} /></button>
-            {#if ba}<button class="btn lg" onclick={() => go(`/atoms/source/${selected.id}`)}>{t("meet.atoms_btn", { n: selected.atoms || 0 })}</button>{/if}
             <span class="up"><PopMenu cls="btn lg ghost icon" icon="more" chevron="" ariaLabel={t("tr.more")} title={t("tr.more")} align="right"
                               items={moreItems} onpick={more} /></span>
           </div>
@@ -576,18 +481,6 @@
 <style>
   /* prototype-v5 "Meetings" */
   .home { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .pipe { display: flex; gap: 8px; padding: 0 4px 14px; flex-wrap: wrap; flex: none; }
-  .step { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px 0 12px; border: 0; border-radius: 22px;
-    background: var(--surface); box-shadow: var(--shadow-1); font: 500 14px/20px var(--font); color: var(--text); cursor: pointer; white-space: nowrap; }
-  .step:hover { box-shadow: var(--shadow-2); }
-  .step.next { box-shadow: var(--shadow-1), inset 0 0 0 2px var(--primary-c); }
-  .step small { color: var(--text-3); font-weight: 400; font-size: 12px; }
-  .pring { width: 20px; height: 20px; border-radius: 50%; flex: none; position: relative;
-    background: conic-gradient(var(--c, var(--primary)) calc(var(--p) * 1%), var(--surface-3) 0); }
-  .pring::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--surface); }
-  .pring.stale { --c: var(--warn); }
-  .pring.done { background: var(--ok); }
-  .pring.done::after { inset: 0; background: none; content: "✓"; color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
 
   .meetings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 34%); gap: 16px; flex: 1; min-height: 0; }
   .meetings.solo { grid-template-columns: minmax(0, 1fr); }
@@ -619,7 +512,7 @@
   .tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500;
     background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
   .tag.ok { background: var(--ok-c); color: var(--ok); } .tag.warn { background: var(--warn-c); color: var(--warn); }
-  .tag.danger { background: var(--danger-c); color: var(--danger); } .tag.prim { background: var(--primary-c); color: var(--on-primary-c); }
+  .tag.danger { background: var(--danger-c); color: var(--danger); }
   .tag.rec { background: var(--danger-c); color: var(--rec); gap: 6px; }
   .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rec); flex: none; animation: live-pulse 1.6s ease-in-out infinite; }
   @keyframes live-pulse { 50% { opacity: .35; } }
@@ -651,15 +544,6 @@
   .spk::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
   .q { background: var(--mark); border-radius: 3px; padding: 0 2px; }
   .hit { background: var(--primary-c); color: var(--on-primary-c); border-radius: 3px; }
-  .latoms { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-  .latom { display: inline-flex; gap: 6px; align-items: center; height: 24px; padding: 0 8px 0 4px; border: 0; border-radius: 6px; background: var(--surface-2);
-    font-size: 12px; color: var(--text-2); max-width: 100%; cursor: pointer; }
-  .latom:hover { background: var(--surface-3); color: var(--text); }
-  .req { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--outline-2);
-    align-items: start; background: none; width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit; }
-  .req:hover .st { color: var(--primary); }
-  .req .st { font-size: 14px; line-height: 20px; }
-  .req.rejected .st { text-decoration: line-through; color: var(--text-3); }
 
   .btn.outlined { background: transparent; box-shadow: inset 0 0 0 1px var(--outline); }
   .btn.outlined:hover:not(:disabled) { background: var(--surface-2); }
@@ -707,7 +591,6 @@
     .panel { display: none; }
   }
   @media (max-width: 760px) {
-    .step small { display: none; }
     .list-tools { flex-wrap: wrap; }
     .btn.outlined { display: none; }
   }

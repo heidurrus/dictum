@@ -111,6 +111,11 @@ def self_test():
 def main(argv):
     if "--self-test" in argv:
         return self_test()
+    if "--mcp" in argv:
+        # Started by an AI app (Claude Desktop, Claude Code) to read the library: no window, no speech stack, and no
+        # runtime check, so it answers at once and works while the app itself is open.
+        from core import mcp_server
+        return mcp_server.main()
     root = ensure_venv()
     if EMBEDDED:
         activate_in_process(root)

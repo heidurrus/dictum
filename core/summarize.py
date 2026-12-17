@@ -1,38 +1,26 @@
-"""Summarise a transcript with Claude (Anthropic API) or the built-in local model.
+"""Write a recap with Claude (Anthropic API) or the built-in local model, streamed.
 
-First AI stage of the app (spec increment 2 foundations: FR-SET-02 model per
-stage, FR-SET-03 keys, D-02 transcript text may go to the cloud, local option).
-The summary cites speakers and timestamps so every point can be traced back to
-what was said (spec G2).
+The prompts come from core/notes.py and the recap skills; this module only runs them.
 """
 import json
 import re
 
 import anthropic
 
-from core import local_llm, skills, usage
+from core import local_llm, usage
 from core.llm import LLMError, claude_errors, claude_params, local_model_id
 
-def default_prompt():
-    """The summary skill in effect globally (skills/summarize-source by default) plus house rules."""
-    return skills.compose(skills.resolve(), "summary")
-
-# The same user-facing error for summaries and extraction.
+# The user-facing error of every AI step.
 SummaryError = LLMError
-
-
-def _user_content(transcript, title=None):
-    header = f"Transcript of: {title}\n\n" if title else "Transcript:\n\n"
-    return header + transcript.strip()
 
 
 # ── Claude ───────────────────────────────────────────────────────────────────
 
-def summarize_with_claude(transcript, model, api_key, on_delta, title=None, client=None, system=None, user=None):
+def generate_with_claude(system, user, model, api_key, on_delta, client=None):
     if not api_key:
         raise SummaryError("Add your Anthropic API key in Settings to create summaries with Claude.")
     client = client or anthropic.Anthropic(api_key=api_key)
-    params = claude_params(model, system or default_prompt(), [{"role": "user", "content": user or _user_content(transcript, title)}])
+    params = claude_params(model, system, [{"role": "user", "content": user}])
     with claude_errors(model):
         with client.beta.messages.stream(**params) as stream:
             for text in stream.text_stream:
@@ -41,10 +29,10 @@ def summarize_with_claude(transcript, model, api_key, on_delta, title=None, clie
     usage.record("llm_cloud", *usage.claude_tokens(message))
 
     if message.stop_reason == "refusal":
-        raise SummaryError("Claude declined to summarise this transcript.")
+        raise SummaryError("Claude declined to write a recap of this transcript.")
     text = "".join(b.text for b in message.content if b.type == "text")
     if message.stop_reason == "max_tokens":
-        text += "\n\n*(The summary was cut off because it reached the length limit.)*"
+        text += "\n\n*(The recap was cut off because it reached the length limit.)*"
     return text
 
 
@@ -77,10 +65,10 @@ class _ThinkFilter:
 
 # ── built-in local model ─────────────────────────────────────────────────────
 
-def summarize_with_local(transcript, model_id, on_delta, title=None, opener=None, system=None, user=None):
+def generate_with_local(system, user, model_id, on_delta, opener=None):
     body = {"stream": True, "temperature": 0.3, "stream_options": {"include_usage": True},   # counts for the stats
-            "messages": [{"role": "system", "content": system or default_prompt()},
-                         {"role": "user", "content": user or _user_content(transcript, title)}]}
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}]}
     parts, think, tokens = [], _ThinkFilter(), (None, None)
     kwargs = {"opener": opener} if opener else {}
     try:
@@ -111,20 +99,8 @@ def summarize_with_local(transcript, model_id, on_delta, title=None, opener=None
 
 # ── entry point ──────────────────────────────────────────────────────────────
 
-def summarize(transcript, settings, api_key, on_delta, title=None, skillset=None, language_rule=""):
-    """Summarise with the provider chosen in Settings and the summary skill in effect (global or project)."""
-    if not transcript or not transcript.strip():
-        raise SummaryError("There is no transcript text to summarise.")
-    system = skills.compose(skillset or skills.resolve(), "summary")
-    if language_rule:
-        system += "\n\n" + language_rule
-    if settings["llm_provider"] == "local":
-        return summarize_with_local(transcript, local_model_id(settings), on_delta, title, system=system)
-    return summarize_with_claude(transcript, settings["claude_model"], api_key, on_delta, title, system=system)
-
-
 def generate(system, user, settings, api_key, on_delta):
-    """One streamed completion with a ready system prompt and user message (recaps, core/notes.py)."""
+    """One streamed completion with the provider chosen in Settings (recaps, core/notes.py)."""
     if settings["llm_provider"] == "local":
-        return summarize_with_local(None, local_model_id(settings), on_delta, system=system, user=user)
-    return summarize_with_claude(None, settings["claude_model"], api_key, on_delta, system=system, user=user)
+        return generate_with_local(system, user, local_model_id(settings), on_delta)
+    return generate_with_claude(system, user, settings["claude_model"], api_key, on_delta)

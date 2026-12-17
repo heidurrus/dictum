@@ -1,8 +1,8 @@
-"""Shared LLM plumbing for summaries and requirement extraction.
+"""Shared LLM plumbing for recaps and whispers.
 
 Claude goes through the official anthropic SDK (streaming, server-side refusal
-fallback on Claude Opus 5, prompt caching, typed errors → clear messages);
-local models through the built-in llama-server (core/local_llm.py). Spec FR-SET-02, D-02.
+fallback on Claude Opus 5.5, prompt caching, typed errors → clear messages);
+local models through the built-in llama-server (core/local_llm.py).
 """
 import json
 import re
@@ -13,7 +13,7 @@ import anthropic
 from core import local_llm, usage
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-MODELS_WITH_DEFAULT_FALLBACKS = {"claude-opus-5"}
+MODELS_WITH_DEFAULT_FALLBACKS = {"claude-opus-5-5"}
 CLAUDE_MAX_TOKENS = 32000
 
 
@@ -34,7 +34,7 @@ def claude_params(model, system, messages, max_tokens=CLAUDE_MAX_TOKENS, **extra
 
 @contextmanager
 def claude_errors(model):
-    """Translate SDK errors into messages a BA can act on."""
+    """Translate SDK errors into messages a person can act on."""
     try:
         yield
     except anthropic.AuthenticationError:
@@ -88,7 +88,7 @@ def language_rule(project):
     lang = output_language(project)
     if not lang:
         return ""
-    return (f"Write everything you produce (statements, headings, text, stories) in {LANGUAGE_NAMES[lang]}, "
+    return (f"Write everything you produce (headings, text) in {LANGUAGE_NAMES[lang]}, "
             "translating from the source's language when it differs. Quotes and evidence stay exactly as in the source.")
 
 

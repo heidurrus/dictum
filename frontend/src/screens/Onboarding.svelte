@@ -1,6 +1,6 @@
 <script>
   // First run (5.0 C8, prototype-v5 onboarding()): six steps, full screen, instead of the shell. Every step is saved, so a
-  // restart resumes where the BA stopped; "Пропустить" or the last step marks it done for good (#/onboarding reopens it).
+  // restart resumes where it stopped; "Пропустить" or the last step marks it done for good (#/onboarding reopens it).
   import Icon from "../components/Icon.svelte";
   import PanelArt from "../components/PanelArt.svelte";
   import { api } from "../lib/api.js";
@@ -48,9 +48,8 @@
   // ── 3. models ───────────────────────────────────────────────────────────────
   let asr = $state(null);          // /api/asr/models
   let llm = $state(null);          // /api/local-llm
-  let pickAsr = $state("");
+  let wantMulti = $state(false);   // Multilingual v2 as well: Kazakh, Uzbek and other languages
   let pickLlm = $state("");        // a local model id, or "claude"
-  let pickIndex = $state(true);
   let apiKey = $state("");
   let keySaved = $state(false);
 
@@ -59,15 +58,9 @@
       const [a, l] = await Promise.all([api("/api/asr/models"), api("/api/local-llm")]);
       asr = a; llm = l;
       keySaved = !!app.settings?.anthropic_key_set;
-      if (!pickAsr) pickAsr = (a.models.find(m => m.installed) || a.models.find(m => m.recommended) || a.models[0])?.id || "";
       if (!pickLlm) pickLlm = !l.supported ? "claude" : (l.models.find(m => m.installed) || l.models.find(m => m.recommended))?.id || "claude";
-      pickIndex = !(l.embed_models || []).every(m => m.installed);
     } catch (err) { toast(err.message, { kind: "danger" }); }
   }
-  const asrShown = $derived(asr ? asr.models.filter(m => m.recommended || m.installed || m.id === "v3_e2e_ctc") : []);
-  const asrLabel = id => "GigaAM " + id.replace(/_/g, " ").replace(/ rnnt$/, "").replace(/\bctc\b/, "CTC");
-  const asrNote = m => t(m.langs === "multi" ? "onb.m.multi" : m.id.endsWith("ctc") ? "onb.m.faster" : "onb.m.accurate", { gb: gb(m.size) });
-  const index = $derived(llm?.embed_models?.[0] || null);
   const machineLine = $derived.by(() => {
     const m = llm?.machine;
     if (!m?.ram) return t("onb.m.lead");
@@ -86,17 +79,11 @@
 
   async function download() {
     const list = [];
-    const a = asr?.models.find(m => m.id === pickAsr);
-    if (a && !a.installed) list.push({ kind: "asr", id: a.id, label: asrLabel(a.id), size: a.size });
-    if (pickIndex && index && !index.installed) list.push({ kind: "llm", id: index.id, label: index.label, size: index.size });
+    for (const m of asr?.models || [])
+      if (!m.installed && (m.recommended || wantMulti)) list.push({ kind: "asr", id: m.id, label: m.label, size: m.size });
     const l = llm?.models.find(m => m.id === pickLlm);
     if (l && !l.installed) list.push({ kind: "llm", id: l.id, label: l.label, size: l.size });
     try {
-      if (pickAsr) {
-        app.options.model = pickAsr;
-        const lang = a?.langs === "multi" ? "multi" : "ru";          // the model of its meeting language (5.0.5)
-        app.settings = { ...(app.settings || {}), ...(await api("/settings", { method: "POST", body: { ["asr_model_" + lang]: pickAsr } })) };
-      }
       if (l) {
         const s = await api("/settings", { method: "POST", body: { llm_provider: "local", local_model: l.id } });
         app.settings = { ...(app.settings || {}), ...s };
@@ -111,7 +98,7 @@
   const finished = $derived(onb.downloads.filter(d => d.status === "done").length);
   const pct = d => d.total ? Math.min(100, Math.round(100 * d.done / d.total)) : 0;
 
-  // ── 5. materials ────────────────────────────────────────────────────────────
+  // ── 5. recordings ────────────────────────────────────────────────────────────
   let found = $state(null);        // null while loading
   let checked = $state({});
   let folderOpen = $state(false);
@@ -140,9 +127,9 @@
     try {
       const r = await api("/api/discover/import", { method: "POST", body: { paths: picked.map(c => c.path),
         project_id: app.currentProjectId, options: optionsPayload() } });
-      for (const m of r.meetings) track(m.source_id, m.job_id);
+      for (const m of r.meetings) if (m.job_id) track(m.source_id, m.job_id);
       await loadSources();
-      toast(t("onb.f.added", { n: r.meetings.length + r.materials.length }));
+      toast(t("onb.f.added", { n: r.meetings.length }));
       if (r.failed.length) toast(r.failed.join("; "), { kind: "danger" });
       go(6);
     } catch (err) { toast(err.message, { kind: "danger" }); }
@@ -153,9 +140,8 @@
   const DONE = $derived([
     ["mic", t("onb.done.rec"), t("onb.done.rec_d", { key: comboLabel(hk.record) })],
     ["sources", t("nav.meetings"), t("onb.done.meetings_d")],
-    ["folder", t("nav.library"), t("onb.done.library_d")],
-    ["search", t("nav.ask"), t("onb.done.ask_d")],
     ["bell", t("nav.whisper"), t("onb.done.whisper_d", { key: comboLabel(hk.whisper) })],
+    ["spark", t("mcp.title"), t("onb.done.claude_d")],
     ["gear", t("nav.settings"), t("onb.done.settings_d")],
   ]);
 
@@ -197,7 +183,7 @@
         <h1>{t("onb.w.title")}</h1>
         <p class="lead">{t("onb.w.lead")}</p>
         <div class="panels">
-          <PanelArt kind="record" /><PanelArt kind="review" /><PanelArt kind="docs" />
+          <PanelArt kind="record" /><PanelArt kind="review" /><PanelArt kind="whisper" />
         </div>
         <p class="fine">{t("onb.w.terms_a")} <button class="link" onclick={() => (showTerms = !showTerms)} aria-expanded={showTerms}>{t("onb.w.terms_link")}</button>{t("onb.w.terms_b")}</p>
         {#if showTerms}<p class="fine terms">{t("onb.w.terms_text")}</p>{/if}
@@ -235,11 +221,13 @@
         {:else}
           <section class="card-m setcard">
             <h3>{t("onb.m.asr")}</h3><p class="d">{t("onb.m.asr_d")}</p>
-            <div class="models" role="radiogroup" aria-label={t("onb.m.asr")}>
-              {#each asrShown as m (m.id)}
-                <button class="model" class:on={pickAsr === m.id} role="radio" aria-checked={pickAsr === m.id} onclick={() => (pickAsr = m.id)}>
-                  <b>{asrLabel(m.id)}</b>
-                  <small>{asrNote(m)}</small>
+            <div class="models" role="group" aria-label={t("onb.m.asr")}>
+              {#each asr.models as m (m.id)}
+                {@const on = m.installed || m.recommended || wantMulti}
+                <button class="model" class:on role="checkbox" aria-checked={on} disabled={m.installed || m.recommended}
+                        data-model={m.id} onclick={() => (wantMulti = !wantMulti)}>
+                  <b>{m.label}</b>
+                  <small>{t("asr.m." + m.id)} · {t("onb.m.size", { gb: gb(m.size) })}</small>
                   {#if m.installed}<span class="tag ok">{t("onb.m.installed")}</span>
                   {:else if m.recommended}<span class="tag ok">{t("onb.m.recommended")}</span>{/if}
                 </button>
@@ -274,19 +262,6 @@
               </form>
             {/if}
           </section>
-          {#if index && llm.supported}
-            <section class="card-m setcard">
-              <h3>{t("onb.m.index")}</h3><p class="d">{t("onb.m.index_d")}</p>
-              <div class="models">
-                <button class="model" class:on={pickIndex || index.installed} role="checkbox" aria-checked={pickIndex || index.installed}
-                        disabled={index.installed} onclick={() => (pickIndex = !pickIndex)}>
-                  <b>{index.label}</b><small>{t("onb.m.index_size", { gb: gb(index.size) })}</small>
-                  {#if index.installed}<span class="tag ok">{t("onb.m.installed")}</span>
-                  {:else}<span class="tag ok">{t("onb.m.recommended")}</span>{/if}
-                </button>
-              </div>
-            </section>
-          {/if}
         {/if}
 
       {:else if step === 4}

@@ -117,7 +117,7 @@ def test_the_thread_checks_on_its_own(tmp_path, channels):
 @pytest.fixture()
 def autostop_app(recording_app, monkeypatch):  # noqa: F811
     a = recording_app
-    for key, value in (("atoms", None), ("silence", None), ("opts", None), ("lang", "ru"), ("stopped", None)):
+    for key, value in (("silence", None), ("opts", None), ("lang", "ru"), ("stopped", None)):
         monkeypatch.setitem(a._session, key, value)
     shown, finishes = [], []
     monkeypatch.setattr(a, "notify", lambda title, text: shown.append((title, text)) or True)
@@ -138,7 +138,7 @@ def _wait_audio(client):
 
 def test_auto_stop_uses_the_stop_path_once_and_notifies_once(client, autostop_app):
     a = autostop_app
-    sid = client.post("/desktop-record/start", json={"model": "v3_e2e_rnnt", "device": "cpu"}).get_json()["source_id"]
+    sid = client.post("/desktop-record/start", json={"model": "v4_rnnt", "device": "cpu"}).get_json()["source_id"]
     assert isinstance(a._session["silence"], SilenceWatch) and a._session["silence"].minutes == 10
     _wait_audio(client)
     a._session["silence"]._on_silence(10)                      # what the watch calls after 10 silent minutes

@@ -67,12 +67,9 @@ def lib(app_module, monkeypatch, tmp_path):
 
 def test_store_knows_imported_files_by_name_and_size(client, lib, tmp_path):
     pid = client.get("/api/projects").get_json()["current_project_id"]
-    project = lib.get_project(pid)
-    from core import materials
-    materials.import_file(lib, project, "Регламент.md", "# Регламент\n\nТекст регламента".encode())
     src = lib.create_source(pid, "audio", "Звонок", original_filename="Звонок.m4a")
     make(os.path.join(lib.source_dir(src), "original.m4a"), size=7)
-    assert lib.imported_files() == {("Регламент.md", len("# Регламент\n\nТекст регламента".encode())), ("Звонок.m4a", 7)}
+    assert lib.imported_files() == {("Звонок.m4a", 7)}
 
 
 def test_discover_route_and_import(client, app_module, lib, tmp_path, monkeypatch):
@@ -86,7 +83,6 @@ def test_discover_route_and_import(client, app_module, lib, tmp_path, monkeypatc
     started = []
     monkeypatch.setattr(app_module, "_start_transcription",
                         lambda source, audio_path, opts: started.append((source["id"], audio_path, opts["model_name"])) or "job-1")
-    monkeypatch.setattr(app_module, "_index_after", lambda *a, **k: None)
 
     body = client.get("/api/discover").get_json()
     assert [c["name"] for c in body["candidates"]] == ["Регламент.md", "Звонок с дилером.wav"]
@@ -94,14 +90,15 @@ def test_discover_route_and_import(client, app_module, lib, tmp_path, monkeypatc
 
     pid = client.get("/api/projects").get_json()["current_project_id"]
     r = client.post("/api/discover/import", json={"paths": [call, doc, str(root / "nope.txt")], "project_id": pid}).get_json()
-    assert len(r["meetings"]) == 1 and r["meetings"][0]["job_id"] == "job-1" and len(r["materials"]) == 1
+    assert [m["job_id"] for m in r["meetings"]] == ["job-1", None]
     assert r["failed"] == ["nope.txt: file not found"]
     meeting = lib.get_source(r["meetings"][0]["source_id"])
     assert meeting["kind"] == "audio" and meeting["title"] == "Звонок с дилером" and meeting["original_filename"] == "Звонок с дилером.wav"
     kept = os.path.join(lib.source_dir(meeting), "original.wav")
-    assert started == [(meeting["id"], kept, "v3_e2e_rnnt")] and os.path.getsize(kept) == 64
+    assert started == [(meeting["id"], kept, "v4_rnnt")] and os.path.getsize(kept) == 64
     assert os.path.exists(call)                                   # the original stays where it was
-    assert lib.get_material(r["materials"][0])["title"]
+    text = lib.get_source(r["meetings"][1]["source_id"])
+    assert text["kind"] == "document" and text["status"] == "ready" and text["title"] == "Регламент"
 
     # Imported now, so discovery no longer offers them.
     assert client.get("/api/discover").get_json()["candidates"] == []
@@ -113,5 +110,22 @@ def test_import_waits_for_a_running_speech_model_download(app_module, monkeypatc
     progress = []
     monkeypatch.setattr(app_module.asr_downloads, "busy", lambda: busy.pop(0))
     monkeypatch.setattr(app_module, "set_progress", lambda job, pct, msg: progress.append(msg))
-    app_module._wait_for_speech_model("j", poll=0)
-    assert progress == ["Waiting for the speech model download…"] * 2
+    monkeypatch.setattr(app_module, "_asr_installed", lambda name: len(busy) < 2)
+    monkeypatch.setattr(app_module.asr_downloads, "start", lambda name: pytest.fail("a download is already running"))
+    app_module._wait_for_speech_model("j", "v4_rnnt", poll=0)
+    assert progress == ["Waiting for the speech model download…"]
+
+
+def test_a_missing_speech_model_is_downloaded_first_and_a_failed_download_says_why(app_module, monkeypatch):
+    started, on_disk = [], []
+    monkeypatch.setattr(app_module, "set_progress", lambda *a: None)
+    monkeypatch.setattr(app_module, "_asr_installed", lambda name: name in on_disk)
+    monkeypatch.setattr(app_module.asr_downloads, "busy", lambda: False)
+    monkeypatch.setattr(app_module.asr_downloads, "start", lambda name: (started.append(name), on_disk.append(name)))
+    app_module._wait_for_speech_model("j", "v4_rnnt", poll=0)
+    app_module._wait_for_speech_model("j", "v4_rnnt", poll=0)             # on disk now: nothing to fetch
+    assert started == ["v4_rnnt"]
+    monkeypatch.setattr(app_module.asr_downloads, "start", lambda name: None)
+    monkeypatch.setattr(app_module.asr_downloads, "status", lambda: {"error": "no connection"})
+    with pytest.raises(RuntimeError, match="no connection"):
+        app_module._wait_for_speech_model("j", "multilingual_v2_rnnt", poll=0)

@@ -1,7 +1,7 @@
 // Шепнуть (spec 5.0 C7): ⌥Space from another screen opens #/whisper and starts listening → the scripted words appear →
 // the capture stops by itself → the result card shows what was said and two items (a reminder for tomorrow 10:00 and a
-// task) → save → both are in the inbox under Сегодня → tick the task → "Сделать вопросом" on the reminder (no project:
-// the chooser) → the Q atom is in Требования → delete with undo. A meeting can't start while a whisper records.
+// task) → save → both are in the inbox under Сегодня → tick the task → delete with undo. A meeting can't start while a
+// whisper records.
 // Runs once per interface language.
 // Run: FAKE_RECORDER=1 DICTUM_DATA_DIR=$(mktemp -d) python frontend/e2e/fake_llm_server.py 5312 &
 //      node frontend/e2e/whisper.mjs http://127.0.0.1:5312
@@ -14,15 +14,13 @@ const L = {
         saidHead: /^Вы сказали · 0:\d\d · GigaAM, локально/, reminder: "Позвонить Ирине насчёт истории заявки",
         task: "Отправить Олегу регламент", kindRemind: "Напоминание", due: "завтра, 10:00", more: "Ещё одно в этой же фразе",
         save: "Сохранить 2", today: "Сегодня", saved: "Сохранено: 2 записи · уведомление завтра, 10:00",
-        open: n => new RegExp(`^${n} открыт(ая|ых)$`), toQuestion: "Сделать вопросом", made: /^Создан вопрос Q-\d+ в проекте «/,
-        openQ: "Открыть", del: "Удалить", deleted: "Удалено из ящика", undo: "Вернуть", notify: "Напоминания приходят, пока Dictum открыт." },
+        open: n => new RegExp(`^${n} открыт(ая|ых)$`), del: "Удалить", deleted: "Удалено из ящика", undo: "Вернуть", notify: "Напоминания приходят, пока Dictum открыт." },
   en: { locale: "en-US", heading: "Whisper", meetings: "Meetings", listening: "Listening…", firstWords: "Remind me tomorrow",
         said: "Remind me tomorrow at ten to call Irina about the request history and also send Oleg the policy",
         saidHead: /^You said · 0:\d\d · GigaAM, on this computer/, reminder: "Call Irina about the request history",
         task: "Send Oleg the policy", kindRemind: "Reminder", due: "tomorrow, 10:00", more: "One more in the same phrase",
         save: "Save 2", today: "Today", saved: "Saved: 2 items · notification tomorrow, 10:00",
-        open: n => new RegExp(`^${n} open$`), toQuestion: "Make a question", made: /^Question Q-\d+ created in “/,
-        openQ: "Open", del: "Delete", deleted: "Removed from the inbox", undo: "Undo", notify: "Reminders arrive while Dictum is open." },
+        open: n => new RegExp(`^${n} open$`), del: "Delete", deleted: "Removed from the inbox", undo: "Undo", notify: "Reminders arrive while Dictum is open." },
 };
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -36,8 +34,7 @@ for (const [lang, s] of Object.entries(L)) {
   const step = name => console.log(`✓ [${lang}]`, name);
   const json = async path => (await page.request.get(base + path)).json();
 
-  const project = `Шепнуть e2e ${lang}`;
-  const made = await (await page.request.post(base + "/api/projects", { data: { name: project } })).json();
+  const made = await (await page.request.post(base + "/api/projects", { data: { name: `Шепнуть e2e ${lang}` } })).json();
   await page.request.post(`${base}/api/projects/${made.id}/current`);
 
   await page.goto(base + "/#/meetings");
@@ -90,22 +87,6 @@ for (const [lang, s] of Object.entries(L)) {
   if (!taskApi?.done) throw new Error("the task is not done: " + JSON.stringify(taskApi));
   step("ticking the task strikes it through and the open count follows");
 
-  await reminderRow.locator("button.to-q").click();
-  await page.locator(".menu .menu-item", { hasText: project }).click();
-  const toast = page.locator(".toast", { hasText: s.made });
-  await toast.waitFor();
-  const atoms = (await json(`/api/projects/${made.id}/atoms`)).atoms.filter(a => a.type === "question");
-  if (atoms.length !== 1 || atoms[0].statement !== s.reminder + "?" || atoms[0].evidence[0].quote !== s.said)
-    throw new Error("Q atom: " + JSON.stringify(atoms));
-  await toast.getByRole("button", { name: s.openQ }).click();
-  await page.waitForURL(new RegExp(`#/atoms/atom/${atoms[0].id}$`));
-  await page.locator(`#atom-${atoms[0].id}`, { hasText: s.reminder }).waitFor();
-  const sources = (await json(`/api/projects/${made.id}/sources`)).sources;
-  if (sources.length) throw new Error("the Шепнуть source shows among the meetings: " + JSON.stringify(sources));
-  step("Сделать вопросом (project chooser) creates a Q atom quoting the transcript; it is in Требования");
-
-  await page.goto(base + "/#/whisper");
-  await taskRow.waitFor();
   await taskRow.hover();
   await taskRow.getByRole("button", { name: s.del }).click();
   await taskRow.waitFor({ state: "detached" });

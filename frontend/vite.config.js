@@ -20,8 +20,8 @@ export default defineConfig({
   build: { outDir: "../static/app", emptyOutDir: true, assetsDir: "assets", sourcemap: false },
   server: {
     // `npm run dev` proxies API calls to a running app (WORKBENCH_PORT, default 47823).
-    proxy: Object.fromEntries(["/api", "/transcribe", "/job", "/summarize", "/settings", "/health",
-      "/models", "/device-info", "/audio-devices", "/desktop-record", "/__workbench"]
+    proxy: Object.fromEntries(["/api", "/transcribe", "/job", "/settings", "/health",
+      "/device-info", "/audio-devices", "/desktop-record", "/__workbench"]
       .map(p => [p, `http://127.0.0.1:${process.env.WORKBENCH_PORT || 47823}`])),
   },
 });

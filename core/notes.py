@@ -1,16 +1,13 @@
 """Meeting notes and recap styles (spec 5.0 C3).
 
-Notes are the BA's own Markdown, kept raw on the source (`sources.notes`). The client autosaves them
-(1 s debounce); server-side additions (the question card in C4, whispers later) go through
-`append_note`, which adds one line in the same transaction as it reads the text.
+Notes are the user's own Markdown, kept raw on the source (`sources.notes`). The client autosaves them
+(1 s debounce).
 
 A recap is a summary in one of three styles (brief | bullets | actions). Each style's instructions are
 a built-in skill (skills/recap-brief, recap-bullets, recap-actions), editable like any other skill.
 One `summaries` row per style remembers `through_idx`, the last segment it covers, so an update can
 send the previous recap plus only the new lines and ask the model to revise it rather than rewrite.
 """
-import re
-
 from core import skills
 from core.store import RECAP_STYLES
 
@@ -29,29 +26,12 @@ UPDATE_CONTRACT = ("You are updating an existing recap, not writing a new one. Y
 CONCISE_RULE = ("Keep the recap concise: about half the length you would otherwise write, only the points that matter "
                 "most, no repetition.")
 
-_LISTED = re.compile(r"^(?:[-*•]\s|#|\d+[.)]\s)")
-
-
-def bullet(line):
-    """One line for the notes: a Markdown list item unless it already is one (or a heading)."""
-    line = " ".join(str(line or "").split())
-    if not line:
-        raise ValueError("the line is empty")
-    return line if _LISTED.match(line) else "- " + line
-
 
 def save_notes(store, source_id, text):
     """Replace the notes (the editor's autosave). → {saved_at, text}"""
     if not isinstance(text, str):
         raise ValueError("text must be a string")
     return store.update_notes(source_id, lambda _old: text)
-
-
-def append_note(store, source_id, line):
-    """Add one line at the end ("\\n" + line, as a list item). → {saved_at, text} with the whole text."""
-    item = bullet(line)
-    return store.update_notes(source_id, lambda old: old.rstrip("\n") + "\n" + item if old.strip() else item,
-                              action="notes_append")
 
 
 def system_prompt(skillset, style, incremental, language_rule="", concise=False):

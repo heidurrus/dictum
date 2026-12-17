@@ -21,10 +21,10 @@ def lib(app_module, monkeypatch, tmp_path):
 
 
 def fake_transcribe(results):
-    """_transcribe stub returning a canned result per file name, recording the calls."""
+    """_transcribe stub returning canned segments per file name, recording the calls."""
     calls = []
 
-    def fake(job_id, path, model, diarize, words, device):
+    def fake(job_id, path, model, diarize, device):
         calls.append((os.path.basename(path), diarize))
         return results[os.path.basename(path)]
     fake.calls = calls
@@ -43,7 +43,7 @@ def test_mic_is_the_ba_remote_side_is_diarized_and_merged_in_time_order(app_modu
             {"speaker": "SPEAKER_01", "start": 6.1, "end": 8.8, "text": "До поднятия трубки"}]},
     })
     monkeypatch.setattr(app_module, "_transcribe", fake)
-    r = app_module._transcribe_channels("job", mic, sys_, "v3_e2e_rnnt", True, "cpu")
+    r = app_module._transcribe_channels("job", mic, sys_, "v4_rnnt", True, "cpu")
     assert [(s["speaker"], s["text"]) for s in r["segments"]] == [
         ("BA", "Расскажите про карточку"), ("SPEAKER_00", "Оператор должен видеть историю"),
         ("SPEAKER_01", "До поднятия трубки"), ("BA", "Понял")]
@@ -56,31 +56,19 @@ def test_without_speaker_separation_remote_side_is_other(app_module, monkeypatch
     write_wav(mic, 2)
     write_wav(sys_, 2)
     monkeypatch.setattr(app_module, "_transcribe", fake_transcribe({
-        "mic.wav": {"text": "короткая фраза"},                      # short audio: text only
-        "sys.wav": {"text": "ответ собеседника"}}))
-    r = app_module._transcribe_channels("job", mic, sys_, "v3_e2e_rnnt", False, "cpu")
+        "mic.wav": {"segments": [{"start": 0.0, "end": 2.0, "text": "короткая фраза"}]},
+        "sys.wav": {"segments": [{"start": 0.0, "end": 2.0, "text": "ответ собеседника"}]}}))
+    r = app_module._transcribe_channels("job", mic, sys_, "v4_rnnt", False, "cpu")
     assert [(s["speaker"], s["start"], s["end"]) for s in r["segments"]] == [("BA", 0.0, 2.0), ("OTHER", 0.0, 2.0)]
-
-
-def test_short_clip_segment_starts_where_the_speech_starts(app_module, monkeypatch, tmp_path):
-    mic, sys_ = str(tmp_path / "mic.wav"), str(tmp_path / "sys.wav")
-    write_wav(mic, 1.0)
-    w = StreamingWavWriter(sys_)                                    # 3 s silence, 2 s speech, 1 s silence
-    w.write(np.concatenate([np.zeros(48000, np.int16), np.full(32000, 900, np.int16), np.zeros(16000, np.int16)]))
-    w.close()
-    monkeypatch.setattr(app_module, "_transcribe", fake_transcribe({"mic.wav": {"text": "вопрос"}, "sys.wav": {"text": "ответ"}}))
-    r = app_module._transcribe_channels("job", mic, sys_, "v3_e2e_rnnt", False, "cpu")
-    other = [s for s in r["segments"] if s["speaker"] == "OTHER"][0]
-    assert (other["start"], other["end"]) == (3.0, 5.0)
 
 
 def test_silent_channel_is_skipped(app_module, monkeypatch, tmp_path):
     mic, sys_ = str(tmp_path / "mic.wav"), str(tmp_path / "sys.wav")
     write_wav(mic, 1)
     write_wav(sys_, 1, value=0)                                     # nothing played
-    fake = fake_transcribe({"mic.wav": {"text": "только я"}})
+    fake = fake_transcribe({"mic.wav": {"segments": [{"start": 0.0, "end": 1.0, "text": "только я"}]}})
     monkeypatch.setattr(app_module, "_transcribe", fake)
-    r = app_module._transcribe_channels("job", mic, sys_, "v3_e2e_rnnt", True, "cpu")
+    r = app_module._transcribe_channels("job", mic, sys_, "v4_rnnt", True, "cpu")
     assert [s["speaker"] for s in r["segments"]] == ["BA"] and fake.calls == [("mic.wav", False)]
 
 
@@ -92,7 +80,8 @@ def test_saved_recording_with_both_channels_uses_channel_mode(client, app_module
     write_wav(os.path.join(folder, "mixed.wav"), 1)
     lib.update_source(src["id"], audio_file="mixed.wav")
     monkeypatch.setattr(app_module, "_transcribe", fake_transcribe({
-        "mic.wav": {"text": "вопрос"}, "sys.wav": {"text": "ответ"}}))
+        "mic.wav": {"segments": [{"start": 0.0, "end": 1.0, "text": "вопрос"}]},
+        "sys.wav": {"segments": [{"start": 0.0, "end": 1.0, "text": "ответ"}]}}))
     job = client.post(f"/api/sources/{src['id']}/transcribe", json={}).get_json()["job_id"]
     assert wait_for(lambda: client.get(f"/job/{job}").get_json()["status"] == "done")
     body = client.get(f"/api/sources/{src['id']}").get_json()

@@ -1,4 +1,4 @@
-"""Usage counters for Settings → stats (spec 5.0 C9): one row per model call, embedding batch and transcription.
+"""Usage counters for Settings → stats (spec 5.0 C9): one row per model call and transcription.
 
 The modules that call a model report here (`record`); the app points the sink at the library's `usage` table.
 Counting must never break the call it counts, so a failing sink is logged and ignored, and nothing is written

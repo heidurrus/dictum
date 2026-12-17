@@ -16,10 +16,6 @@
   </div>
   <label class="sw"><span><b>{t("opt.diarize")}</b><span class="hint">{t("opt.diarize_d")}</span></span>
     <input type="checkbox" class="switch" bind:checked={app.options.diarize} onchange={saveOptions} /></label>
-  {#if !app.options.diarize}
-    <label class="sw"><span><b>{t("opt.words")}</b><span class="hint">{t("opt.words_d")}</span></span>
-      <input type="checkbox" class="switch" bind:checked={app.options.word_timestamps} onchange={saveOptions} /></label>
-  {/if}
 </div>
 
 <style>

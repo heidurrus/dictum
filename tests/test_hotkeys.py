@@ -248,14 +248,14 @@ def test_ui_lang_route(client, monkeypatch):
     assert client.post("/api/ui-lang", json={"lang": "xx"}).status_code == 400
 
 
-def test_menu_i18n_route(client, tmp_path, monkeypatch):
+def test_menu_strings(tmp_path, monkeypatch):
     menu = tmp_path / "menu.json"
     menu.write_text(json.dumps({"ru": {"menu.quit": "Выйти"}, "en": {"menu.quit": "Quit"}}), encoding="utf-8")
     monkeypatch.setattr(hotkeys, "MENU_JSON", str(menu))
     monkeypatch.setattr(hotkeys, "_menu_cache", {})
-    body = client.get("/api/i18n/menu?lang=ru").get_json()
-    assert body["lang"] == "ru" and body["strings"]["menu.quit"] == "Выйти"
-    assert client.get("/api/i18n/menu?lang=zz").get_json()["lang"] == "en"
+    assert hotkeys.menu_strings("ru")["menu.quit"] == "Выйти"
+    assert hotkeys.menu_strings("zz")["menu.quit"] == "Quit"
+    assert hotkeys.menu_strings("ru")["menu.show"] == "Show Dictum"           # not in the file: the built-in English
 
 
 def test_menubar_setting_round_trips(client):

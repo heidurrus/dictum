@@ -41,6 +41,19 @@ _install_stubs()
 os.environ["DICTUM_DATA_DIR"] = tempfile.mkdtemp(prefix="dictum-test-")
 
 
+def install_models(*ids, root=None):
+    """Empty files under the names of the speech models, so the app takes them for installed and downloads nothing."""
+    from core import asr_models
+    root = root or os.path.join(os.environ["DICTUM_DATA_DIR"], "models", "gigaam")
+    os.makedirs(root, exist_ok=True)
+    for model_id in ids or asr_models.BY_ID:
+        for path in asr_models.files_of(model_id, root):
+            open(path, "ab").close()
+
+
+install_models()
+
+
 @pytest.fixture()
 def app_module():
     import app as app_module

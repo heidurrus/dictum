@@ -9,7 +9,7 @@
   import { fmtDate, renderMarkdown } from "../lib/format.js";
   import { app, t, go, loadSources } from "../lib/state.svelte.js";
 
-  // auto: write the first summary on arrival (the "import and summarise" route), through the legacy /summarize.
+  // auto: write the first summary on arrival (the "import and summarise" route), in the default style.
   let { source, auto = false, onref = null, onchange = () => {}, shown = $bindable("") } = $props();
 
   const STYLES = ["brief", "bullets", "actions"];
@@ -29,7 +29,7 @@
       style = source.recap_style || app.settings?.recap_style || "brief";   // Settings → Запись: the default style
       fresh = {};
       error = null;
-      if (auto && source.status === "ready" && !Object.keys(source.summaries || {}).length && source.segments?.length) legacy();
+      if (auto && source.status === "ready" && !Object.keys(source.summaries || {}).length && source.segments?.length) run(false);
     });
   });
 
@@ -68,13 +68,6 @@
     try {
       const { job_id } = await api(`/api/sources/${source.id}/recap`, { method: "POST", body: { style: which, incremental } });
       await follow(job_id, which, incremental);
-    } catch (err) { error = explain(err); }
-  }
-  async function legacy() {
-    style = "brief";
-    try {
-      const { job_id } = await api("/summarize", { method: "POST", body: { source_id: source.id } });
-      await follow(job_id, "brief", false);
     } catch (err) { error = explain(err); }
   }
   function pick(s) {

@@ -1,6 +1,6 @@
-"""First-run discovery (5.0 C8): files in Загрузки, Документы and Рабочий стол that look like project material.
+"""First-run discovery (5.0 C8): files in Загрузки, Документы and Рабочий стол worth importing.
 
-Audio and video (what the app imports as meetings) and documents (what Материалы imports), newest first, at most
+Audio and video (what the app imports as meetings) and transcripts, documents and emails, newest first, at most
 LIMIT. Hidden files and folders, files over MAX_SIZE and files already imported into any project (same original
 name and size) are left out. The files are only listed here; importing copies them, the originals stay put.
 
@@ -8,14 +8,15 @@ DICTUM_DISCOVER_ROOTS (folders separated by os.pathsep) replaces the default fol
 """
 import os
 
-from core.materials import FILE_EXTENSIONS
+from core.emails import EMAIL_EXTENSIONS
+from core.transcripts import TRANSCRIPT_EXTENSIONS
 
 LIMIT = 50
 MAX_SIZE = 2 * 1024 ** 3
 MAX_DEPTH = 2                 # the folder itself and two levels of subfolders
 MAX_ENTRIES = 20000           # stop walking a huge Documents folder after this many entries
 ROOT_NAMES = ("Downloads", "Documents", "Desktop")
-DOCUMENT_EXTENSIONS = frozenset(FILE_EXTENSIONS)
+DOCUMENT_EXTENSIONS = frozenset(TRANSCRIPT_EXTENSIONS | EMAIL_EXTENSIONS) - {".json"}
 
 
 def default_roots(home=None, env=None):

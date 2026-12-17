@@ -4,7 +4,7 @@
 // until "Сохранить").
 import { api } from "./api.js";
 import { cap, micName } from "./capture.svelte.js";
-import { app, t, toast } from "./state.svelte.js";
+import { app, t, toast, asrModelFor, projectAsrLang } from "./state.svelte.js";
 
 export const wh = $state({
   state: "idle",            // idle | listening | processing | result
@@ -20,7 +20,7 @@ let poll = null;
 
 function payload() {
   const o = app.options;
-  return { mic_device: cap.mic === "" || cap.mic == null ? null : Number(cap.mic), mic_name: micName(), model: o.model, device: o.device };
+  return { mic_device: cap.mic === "" || cap.mic == null ? null : Number(cap.mic), mic_name: micName(), model: asrModelFor(projectAsrLang()), device: o.device };
 }
 
 export async function startWhisper() {

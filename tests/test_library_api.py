@@ -68,11 +68,10 @@ def test_rename_speaker_shows_everywhere_and_feeds_summaries(client, app_module,
 
     seen = {}
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-x")
-    monkeypatch.setattr(app_module, "summarize", lambda text, prefs, key, on_delta, title=None, skillset=None, language_rule="":
-                        seen.update(text=text, title=title, provider=prefs["llm_provider"]) or "## Итоги")
-    job = client.post("/summarize", json={"source_id": sid}).get_json()["job_id"]
+    monkeypatch.setattr(app_module, "_recap_generate", lambda prefs, key: lambda system, user, on_delta: seen.update(text=user) or "## Итоги")
+    job = client.post(f"/api/sources/{sid}/recap", json={"style": "brief"}).get_json()["job_id"]
     assert wait_for(lambda: client.get(f"/job/{job}").get_json()["status"] == "done")
-    assert "[Иван Петров]" in seen["text"] and seen["title"] == "Call or meeting — Встреча"
+    assert "Иван Петров" in seen["text"] and "SPEAKER_00" not in seen["text"]
     assert client.get(f"/api/sources/{sid}").get_json()["summary"]["text"] == "## Итоги"
     assert client.get(f"/api/projects/{lib.current_project()['id']}/sources").get_json()["sources"][0]["has_summary"]
 
@@ -83,22 +82,21 @@ def test_local_only_project_never_uses_the_cloud(client, app_module, lib, monkey
     sid = import_vtt(client)["source_id"]
     seen = {}
     monkeypatch.setattr(app_module.settings, "load_settings",
-                        lambda: {"llm_provider": "claude", "claude_model": "claude-opus-5", "local_model": ""})
-    monkeypatch.setattr(app_module, "summarize", lambda text, prefs, key, on_delta, title=None, skillset=None, language_rule="":
-                        seen.update(provider=prefs["llm_provider"]) or "ok")
+                        lambda: {"llm_provider": "claude", "claude_model": "claude-opus-5-5", "local_model": ""})
+    monkeypatch.setattr(app_module, "_recap_generate",
+                        lambda prefs, key: seen.update(provider=prefs["llm_provider"], key=key) or (lambda *a: "ok"))
     monkeypatch.setattr(app_module.local_llm, "ready", lambda: False)
-    r = client.post("/summarize", json={"source_id": sid})
+    r = client.post(f"/api/sources/{sid}/recap", json={"style": "brief"})
     assert r.status_code == 400 and r.get_json()["needs_setup"] and "Local only" in r.get_json()["error"]
 
     monkeypatch.setattr(app_module.local_llm, "ready", lambda: True)
-    job = client.post("/summarize", json={"source_id": sid}).get_json()["job_id"]   # no Anthropic key needed
+    job = client.post(f"/api/sources/{sid}/recap", json={"style": "brief"}).get_json()["job_id"]   # no Anthropic key needed
     assert wait_for(lambda: client.get(f"/job/{job}").get_json()["status"] == "done")
     assert seen["provider"] == "local"
-    assert client.get(f"/job/{job}").get_json()["result"]["provider"] == "local"
 
 
 def test_local_only_applies_only_to_local_only_projects(app_module):
-    prefs = {"llm_provider": "claude", "claude_model": "claude-opus-5", "local_model": ""}
+    prefs = {"llm_provider": "claude", "claude_model": "claude-opus-5-5", "local_model": ""}
     assert app_module.for_project(prefs, {"local_only": True})["llm_provider"] == "local"
     assert app_module.for_project(prefs, {"local_only": False})["llm_provider"] == "claude"
 
@@ -111,7 +109,7 @@ def test_rename_delete_restore_source(client, lib):
     assert client.get(f"/api/sources/{sid}").status_code == 404
     assert client.post(f"/api/sources/{sid}/restore").status_code == 200
     assert client.get(f"/api/sources/{sid}").status_code == 200
-    actions = [e["action"] for e in client.get(f"/api/audit?entity=source&entity_id={sid}").get_json()["entries"]]
+    actions = [e["action"] for e in lib.audit("source", sid)]
     assert actions == ["restore", "delete", "update", "update", "create"]
 
 
@@ -141,7 +139,7 @@ def test_transcribe_a_saved_recording(client, app_module, lib, monkeypatch):
         seen["path"] = audio_path
         return {"text": "ok", "segments": [{"start": 0, "end": 1, "text": "ok"}]}
     monkeypatch.setattr(app_module, "_transcribe", fake)
-    body = client.post(f"/api/sources/{src['id']}/transcribe", json={"model": "v3_e2e_rnnt"}).get_json()
+    body = client.post(f"/api/sources/{src['id']}/transcribe", json={"model": "v4_rnnt"}).get_json()
     assert wait_for(lambda: client.get(f"/job/{body['job_id']}").get_json()["status"] == "done")
     assert seen["path"] == path and os.path.exists(path), "recording is kept after transcription"
     assert client.get(f"/api/sources/{src['id']}").get_json()["status"] == "ready"
@@ -163,7 +161,7 @@ def test_failed_transcription_marks_the_source(client, app_module, lib, monkeypa
 def test_unknown_ids(client, lib):
     assert client.get("/api/sources/nope").status_code == 404
     assert client.get("/api/projects/nope/sources").status_code == 404
-    assert client.post("/summarize", json={"source_id": "nope"}).status_code == 404
+    assert client.post("/api/sources/nope/recap", json={"style": "brief"}).status_code == 404
 
 
 def test_email_import_becomes_an_email_source(client, lib):
@@ -183,18 +181,6 @@ def test_prose_import_becomes_a_document(client, lib):
     src = client.get(f"/api/sources/{body['source_id']}").get_json()
     assert src["kind"] == "document" and src["title"] == "Требования v2"
     assert [s["text"] for s in src["segments"]] == ["Требования заказчика.", "Система должна показывать историю обращений."]
-
-
-def test_project_status_counts_for_the_sidebar(client, lib):
-    pid = client.get("/api/projects").get_json()["current_project_id"]
-    empty = client.get(f"/api/projects/{pid}/status").get_json()
-    assert empty["sources"] == 0 and empty["atoms"] == {"review": 0, "total": 0, "accepted": 0, "conflicts": 0}
-    assert empty["document"]["version"] is None and not empty["document"]["stale"]
-    assert empty["open_items"] == {"questions": 0, "actions": 0}
-    assert empty["backlog"]["items"] == 0 and empty["export"]["pushed"] == 0
-    import_vtt(client, project_id=pid)
-    assert client.get(f"/api/projects/{pid}/status").get_json()["sources"] == 1
-    assert client.get("/api/projects/nope/status").status_code == 404
 
 
 def test_audio_files_are_listed_and_downloadable(client, lib):

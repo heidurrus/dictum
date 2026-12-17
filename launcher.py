@@ -89,7 +89,7 @@ def print_summary(app_module):
     print("  " + "-" * 40)
     print(f"  ffmpeg   : {'found' if app_module.FFMPEG_AVAILABLE else 'NOT FOUND — run Check & repair'}")
     print(f"  GPU      : {gpu}")
-    print(f"  HF token : {'set' if app_module.hf_token else 'not set — diarization and longform disabled'}")
+    print(f"  HF token : {'set' if app_module.hf_token else 'not set — telling speakers apart is off'}")
     print("  " + "-" * 40)
 
 

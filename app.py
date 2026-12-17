@@ -1,5 +1,4 @@
 import datetime
-import functools
 import io
 import json
 import os
@@ -14,37 +13,31 @@ import warnings
 # Suppress pyannote's torchcodec warning — we pass waveform dicts so it's never used
 warnings.filterwarnings("ignore", message=".*torchcodec.*")
 
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")   # an operation the Apple GPU lacks runs on the CPU
+
 import torch
 import gigaam
 from gigaam.preprocess import load_audio, SAMPLE_RATE
 from core import asr_models, longform
-longform.install()                  # long recordings: decode with our ffmpeg, not torchcodec
-from gigaam.utils import AudioDataset
-from torch.utils.data import DataLoader
 from flask import Flask, request, jsonify, send_file, send_from_directory
 
 from core.ffmpeg import ensure_ffmpeg_on_path
-from core import audio_devices, live as live_mod, macos_audio, settings
-from core.summarize import SummaryError, summarize
+from core import audio_devices, claude_connect, live as live_mod, macos_audio, settings
+from core.summarize import SummaryError
 from core import notes as meeting_notes, summarize as summarize_mod
-from core import ask as ask_mod, live_questions as live_questions_mod, whisper as whisper_mod
+from core import whisper as whisper_mod
 from core import hotkeys as hotkeys_mod
-from core.atoms import extract_atoms
-from core import backlog, discover, exports, frd, jira, materials, permissions, skills, suggest
-from core import index as local_index
-from core.atlassian_auth import MCP_URL, AtlassianAuth, AuthError, AuthRequired
-from core.mcp_client import McpError, McpSession
+from core import discover, permissions, skills
 from core import local_llm, paths as paths_mod, usage as usage_mod
 from core.llm import for_project, language_rule, model_name
 from core.jobs import JobCancelled, JobStore, SerialQueue
 from core.paths import make_job_log, models_dir, recordings_dir, use_app_model_cache
 from core.macos_permissions import microphone_access
 from core.realtime import realtime
-from core.recorder import (SAMPLE_RATE as REC_SAMPLE_RATE, DualChannelRecorder, mix_wavs, speech_bounds,
-                           wav_duration, wav_peak)
+from core.recorder import (SAMPLE_RATE as REC_SAMPLE_RATE, DualChannelRecorder, mix_wavs, wav_peak)
 from core.security import install_local_only_guard
 from core.setup_plan import StateFile
-from core.store import ATOM_PREFIX, Store, StoreError
+from core.store import Store, StoreError
 from core.emails import EMAIL_EXTENSIONS, parse_email_file
 from core.transcripts import (MAX_BYTES as MAX_TRANSCRIPT_BYTES, TranscriptError,
                               is_transcript_file, parse_transcript)
@@ -96,30 +89,16 @@ def _usage_sink(kind, tokens_in, tokens_out, seconds, project_id):
 
 usage_mod.set_sink(_usage_sink)
 transcription_queue = SerialQueue()  # one transcription at a time (spec D-12)
-index_queue = SerialQueue()          # one index pass at a time (5.0 C5)
 
 _recorder = None
 _recorder_lock = threading.Lock()
 _active_tap = None  # macOS system-audio tap while recording
-# The meeting being recorded and the helpers around it: live transcript (5.0 C4.1), the question card and
+# The meeting being recorded and the helpers around it: live transcript (5.0 C4.1) and
 # the silence watch (C4.3); the start request's transcription options and UI language (auto-stop uses them), and
 # why the last recording stopped when it was not the Stop button.
-_session = {"source_id": None, "live": None, "questions": None, "silence": None, "opts": None, "lang": "ru",
+_session = {"source_id": None, "live": None, "silence": None, "opts": None, "lang": "ru",
             "stopped": None}
 IS_DESKTOP = False
-
-AVAILABLE_MODELS = [
-    "v3_e2e_rnnt",
-    "v3_e2e_ctc",
-    "v3_rnnt",
-    "v3_ctc",
-    "v2_rnnt",
-    "v2_ctc",
-    "v1_rnnt",
-    "v1_ctc",
-    "multilingual_ctc",
-    "multilingual_large_ctc",
-]
 
 # Formats that need ffmpeg conversion to WAV before the speech model can read them
 NEEDS_CONVERSION = {".webm", ".ogg", ".opus", ".mp4", ".m4a", ".weba"}
@@ -142,10 +121,26 @@ def convert_to_wav(input_path):
 
 
 def get_model(name, device):
+    """The speech model on a device ("cpu" | "mps" | "cuda"), loaded once. After the Apple GPU failed, the CPU."""
+    if device == "mps" and longform.gpu_failed:
+        device = "cpu"
+    # On CUDA the encoder runs in half precision, so that copy is kept apart from the 32-bit one.
+    key = (name, device == "cuda")
     with _model_lock:
-        if name not in _models:
-            _models[name] = gigaam.load_model(name, download_root=models_dir("gigaam"))
-        return _models[name].to(device)
+        if key not in _models:
+            _models[key] = gigaam.load_model(name, device=device, download_root=models_dir("gigaam"))
+        return _models[key].to(device)
+
+
+def _install_diarization(log):
+    """Speaker separation's package is large and optional: it is installed the first time someone asks for it."""
+    import importlib
+    import importlib.util
+    if importlib.util.find_spec("pyannote") is not None and importlib.util.find_spec("pyannote.audio") is not None:
+        return
+    from core.setup_plan import DIARIZATION_SPEC, PipInstaller
+    PipInstaller().install([DIARIZATION_SPEC], log)
+    importlib.invalidate_caches()
 
 
 def get_diarization_pipeline(device):
@@ -153,10 +148,8 @@ def get_diarization_pipeline(device):
     with _diarization_lock:
         if _diarization_pipeline is None:
             if not hf_token:
-                raise RuntimeError(
-                    "HF_TOKEN is not set. Create a .env file with HF_TOKEN=your_token. "
-                    "See README for instructions."
-                )
+                raise RuntimeError("Add a Hugging Face token in Settings to tell speakers apart.")
+            _install_diarization(job_log.info)
             from pyannote.audio import Pipeline
             _diarization_pipeline = Pipeline.from_pretrained(
                 "pyannote/speaker-diarization-3.1",
@@ -195,89 +188,71 @@ def transcribe_with_diarization(job_id, model, audio_path, device):
         chunk = audio[start_sample:end_sample]
         if chunk.shape[0] < 400:  # skip chunks shorter than ~25ms
             continue
-        chunks.append(chunk)
-        boundaries.append((segment.start, segment.end))
-        speakers.append(speaker)
+        for start, piece in longform.split_long(chunk):      # a long monologue is more than the model takes at once
+            chunks.append(piece)
+            boundaries.append((segment.start + start, segment.start + start + len(piece) / SAMPLE_RATE))
+            speakers.append(speaker)
 
     if not chunks:
-        return [], None
+        return []
 
-    total = len(chunks)
-    set_progress(job_id, 55, f"Transcribing {total} segments…")
-    decoded = longform.transcribe_chunks(model, chunks, progress=lambda done, n: set_progress(
+    set_progress(job_id, 55, f"Transcribing {len(chunks)} segments…")
+    texts = longform.transcribe_chunks(model, chunks, progress=lambda done, n: set_progress(
         job_id, 55 + int(40 * done / max(n, 1)), f"Transcribing segments… {done}/{n}"))
-    result_segments = [{"speaker": speakers[i], "start": round(boundaries[i][0], 3), "end": round(boundaries[i][1], 3), "text": text}
-                       for i, (text, _) in enumerate(decoded)]
-    return result_segments, None
+    return [{"speaker": speakers[i], "start": round(boundaries[i][0], 3), "end": round(boundaries[i][1], 3), "text": text}
+            for i, text in enumerate(texts)]
 
 
-def do_longform(model, audio_path, job_id=None):
-    if not hf_token:
-        return None, (
-            "Audio is too long for short-form transcription (max ~25s). "
-            "Add HF_TOKEN to .env to enable longform mode. See README."
-        )
-    progress = (lambda done, total: set_progress(job_id, 20 + int(75 * done / max(total, 1)), f"Transcribing segments… {done}/{total}")) if job_id else None
-    segments = longform.transcribe_longform(model, audio_path, progress=progress)
-    result_segments = [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in segments]
-    full_text = "\n".join(
-        f"[{gigaam.format_time(seg['start'])} - {gigaam.format_time(seg['end'])}] {seg['text']}"
-        for seg in result_segments
-    )
-    return {"text": full_text, "segments": result_segments}, None
+def transcribe_file(model, audio_path, job_id=None):
+    """[{start, end, text}] of a recording of any length."""
+    def progress(done, total):
+        if job_id:
+            set_progress(job_id, 20 + int(75 * done / max(total, 1)), f"Transcribing segments… {done}/{total}")
+    return longform.transcribe_file(model, audio_path, asr_models.vad_path(models_dir("gigaam")), progress=progress)
 
 
-def _wait_for_speech_model(job_id, poll=1.0):
-    """A speech model download in progress (first run, Settings → Модели) holds the queue: the transcription
-    starts once the model is in place instead of fetching it a second time (5.0 C8)."""
+def _wait_for_speech_model(job_id, model_name, poll=1.0):
+    """The model must be on disk: a download in progress (first run, Settings → Модели) holds the queue, and a model that
+    is missing is fetched first, with its progress shown."""
+    if not _asr_installed(model_name) and not asr_downloads.busy():
+        asr_downloads.start(model_name)
     while asr_downloads.busy():
         set_progress(job_id, 0, "Waiting for the speech model download…")
         time.sleep(poll)
+    if not _asr_installed(model_name):
+        raise RuntimeError((asr_downloads.status() or {}).get("error") or "The speech model is not downloaded.")
 
 
-def run_job(job_id, upload_path, audio_path, model_name, diarize, word_timestamps, device,
-            source_id=None, channels=None):
-    """Queue and run one transcription.
-
-    With a source_id the files belong to a saved source and are kept; the result
-    is stored in the library. Without one (legacy temp uploads) both files are
-    deleted afterwards.
-    """
+def run_job(job_id, audio_path, model_name, diarize, device, source_id, channels=None):
+    """Queue and run one transcription of a saved source; the result is stored in the library."""
     def on_wait(ahead):
         set_progress(job_id, 0, f"Queued — waiting for {ahead} job(s) to finish…")
 
     def work():
-        _wait_for_speech_model(job_id)
+        _wait_for_speech_model(job_id, model_name)
         if channels:
             return _transcribe_channels(job_id, *channels, model_name, diarize, device)
-        return _transcribe(job_id, audio_path, model_name, diarize, word_timestamps, device)
+        return _transcribe(job_id, audio_path, model_name, diarize, device)
 
     result, error = None, None
     try:
         result = transcription_queue.run(job_id, work, on_wait=on_wait)
     except JobCancelled:
-        jobs.cancel(job_id)             # replaced by a newer request for the same source; it owns the source now
+        if jobs.stopping(job_id):       # Cancel pressed; otherwise a newer request for the source owns it now
+            library.stop_processing(source_id)
+        jobs.cancel(job_id)
         return
     except Exception as e:
         error = e
         job_log.exception("Transcription job %s failed", job_id)
-    finally:
-        if source_id is None:
-            for path in {upload_path, audio_path}:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
-    if source_id is not None:
-        try:
-            if error is not None:
-                library.fail_source(source_id, error)
-            else:
-                library.save_transcript(source_id, result, asr_model=model_name)
-                _index_after(source_id)
-                result = {**result, "source_id": source_id, "extract_job": _after_transcription(source_id)}
-        except Exception as e:  # never lose the job result because saving failed
-            error = error or e
+    try:
+        if error is not None:
+            library.fail_source(source_id, error)
+        else:
+            library.save_transcript(source_id, result, asr_model=model_name)
+            result = {**result, "source_id": source_id}
+    except Exception as e:  # never lose the job result because saving failed
+        error = error or e
     # Report completion only after cleanup and saving, so "done" means it's all in place.
     if error is not None:
         jobs.fail(job_id, error)
@@ -285,31 +260,21 @@ def run_job(job_id, upload_path, audio_path, model_name, diarize, word_timestamp
         jobs.finish(job_id, result)
 
 
-# Recordings keep the microphone (the BA) and system audio (everyone else) apart,
-# so the BA never needs diarization (spec D-11, FR-SRC-01 AC6).
+# Recordings keep the microphone (the user, label "BA" in the data) and system audio (everyone else)
+# apart, so the user never needs diarization (spec D-11, FR-SRC-01 AC6).
 BA_LABEL, OTHER_LABEL = "BA", "OTHER"
 
 
 def _channel_segments(job_id, path, model_name, diarize, device, label):
-    result = _transcribe(job_id, path, model_name, diarize, False, device)
-    segments = result.get("segments")
-    if not segments:  # short audio comes back as plain text: one segment where the speech is
-        text = (result.get("text") or "").strip()
-        start, end = speech_bounds(path) or (0.0, round(wav_duration(path), 3))
-        segments = [{"start": start, "end": end, "text": text}] if text else []
-    out = []
-    for s in segments:
-        text = (s.get("text") or "").strip()
-        if text:
-            speaker = s.get("speaker") if diarize and s.get("speaker") else label
-            out.append({"speaker": speaker, "start": s.get("start"), "end": s.get("end"), "text": text})
-    return out
+    segments = _transcribe(job_id, path, model_name, diarize, device)["segments"]
+    return [{**s, "speaker": s.get("speaker") if diarize and s.get("speaker") else label}
+            for s in segments if s["text"].strip()]
 
 
 def _transcribe_channels(job_id, mic_path, sys_path, model_name, diarize, device):
     """Transcribe each recorded channel on its own and merge them in time order.
 
-    Mic segments are the BA; system-audio segments are diarized when asked (the
+    Mic segments are the user; system-audio segments are diarized when asked (the
     remote participants), otherwise labelled OTHER. A silent channel is skipped.
     """
     segments = []
@@ -320,97 +285,32 @@ def _transcribe_channels(job_id, mic_path, sys_path, model_name, diarize, device
         set_progress(job_id, 50, "Transcribing the other side of the call…")
         segments += _channel_segments(job_id, sys_path, model_name, diarize, device, OTHER_LABEL)
     segments.sort(key=lambda s: (s["start"] is None, s["start"] or 0.0))
-    text = "\n".join(f"[{s['speaker']}] [{gigaam.format_time(s['start'] or 0)} - "
-                     f"{gigaam.format_time(s['end'] or 0)}] {s['text']}" for s in segments)
-    return {"text": text, "segments": segments, "diarized": True, "channels": True}
+    return {"text": _as_text(segments), "segments": segments, "diarized": True, "channels": True}
 
 
-def _is_long(audio_path):
-    """Over the speech model's short-form limit (25 s)? Read from the WAV header when it is one; otherwise let the model decide."""
-    if not audio_path.lower().endswith(".wav"):
-        return False
-    try:
-        return wav_duration(audio_path) > 25
-    except Exception:
-        return False
+def _as_text(segments):
+    return "\n".join((f"[{s['speaker']}] " if s.get("speaker") else "")
+                     + f"[{gigaam.format_time(s['start'] or 0)} - {gigaam.format_time(s['end'] or 0)}] {s['text']}"
+                     for s in segments)
 
 
-def _transcribe(job_id, audio_path, model_name, diarize, word_timestamps, device):
+def _transcribe(job_id, audio_path, model_name, diarize, device):
+    """One audio file → {text, segments, diarized}."""
     set_progress(job_id, 5, f"Loading model on {device.upper()}…")
     model = get_model(model_name, device)
-
     if diarize:
         set_progress(job_id, 10, "Starting diarization…")
-        segments, error = transcribe_with_diarization(job_id, model, audio_path, device)
-        if error:
-            raise RuntimeError(error)
-        full_text = "\n".join(
-            f"[{s['speaker']}] [{gigaam.format_time(s['start'])} - {gigaam.format_time(s['end'])}] {s['text']}"
-            for s in segments
-        )
-        result = {"text": full_text, "segments": segments, "diarized": True}
-
-    elif word_timestamps:
-        set_progress(job_id, 10, "Transcribing…")
-        try:
-            res = model.transcribe(audio_path, word_timestamps=True)
-        except Exception as e:
-            if "too long" in str(e).lower():
-                set_progress(job_id, 20, "Long file — running VAD segmentation…")
-                result, error = do_longform(model, audio_path, job_id)
-                if error:
-                    raise RuntimeError(error)
-            else:
-                raise
-        else:
-            words = [
-                {"text": w.text, "start": round(w.start, 3), "end": round(w.end, 3)}
-                for w in res.words
-            ]
-            result = {"text": " ".join(w["text"] for w in words), "words": words}
-
+        segments = transcribe_with_diarization(job_id, model, audio_path, device)
     else:
         set_progress(job_id, 10, "Transcribing…")
-        if _is_long(audio_path):          # the short path would first load the whole file onto the GPU
-            set_progress(job_id, 20, "Long file — running VAD segmentation…")
-            result, error = do_longform(model, audio_path, job_id)
-            if error:
-                raise RuntimeError(error)
-            return result
-        try:
-            res = model.transcribe(audio_path)
-        except Exception as e:
-            if "too long" in str(e).lower():
-                set_progress(job_id, 20, "Long file — running VAD segmentation…")
-                result, error = do_longform(model, audio_path, job_id)
-                if error:
-                    raise RuntimeError(error)
-            else:
-                raise
-        else:
-            text = res if isinstance(res, str) else str(res)
-            result = {"text": text}
-
-    return result
+        segments = transcribe_file(model, audio_path, job_id)
+    return {"text": _as_text(segments), "segments": segments, "diarized": bool(diarize)}
 
 
 @app.route("/")
 def index():
-    """The multi-screen app (frontend/, built into static/app)."""
-    if os.path.exists(os.path.join(app.static_folder, "app", "index.html")):
-        return send_from_directory(os.path.join(app.static_folder, "app"), "index.html")
-    return send_from_directory(app.static_folder, "index.html")
-
-
-@app.route("/classic")
-def classic():
-    """The previous single-page UI, kept as a fallback while the new one settles."""
-    return send_from_directory(app.static_folder, "index.html")
-
-
-@app.route("/models")
-def list_models():
-    return jsonify(AVAILABLE_MODELS)
+    """The app's page (frontend/, built into static/app)."""
+    return send_from_directory(os.path.join(app.static_folder, "app"), "index.html")
 
 
 asr_downloads = asr_models.Downloader(models_dir("gigaam"))
@@ -422,10 +322,9 @@ def api_asr_models():
                     "langs": _asr_langs()})
 
 
-def _asr_langs(prefs=None):
-    """Meeting language → the speech model it records with (Settings → Models, 5.0.5)."""
-    prefs = prefs if prefs is not None else settings.load_settings()
-    return {lang: settings.asr_model_for(lang, prefs) for lang in settings.ASR_LANG_DEFAULTS}
+def _asr_langs():
+    """Meeting language → the speech model it is transcribed with."""
+    return {lang: settings.asr_model_for(lang) for lang in asr_models.FOR_LANG}
 
 
 @app.route("/api/asr/models/<model_id>/download", methods=["POST"])
@@ -450,7 +349,8 @@ def api_asr_delete(model_id):
     except asr_models.AsrModelError as e:
         return jsonify({"error": str(e)}), 400
     with _model_lock:
-        _models.pop(model_id, None)       # a later transcription reloads from disk (or downloads)
+        for key in [k for k in _models if k[0] == model_id]:
+            del _models[key]              # a later transcription reloads from disk (or downloads)
     return api_asr_models()
 
 
@@ -554,7 +454,7 @@ def _close_active_tap():
 
 
 def _asr_installed(model_name):
-    return any(m["id"] == model_name and m["installed"] for m in asr_models.list_models(models_dir("gigaam")))
+    return model_name in asr_models.BY_ID and asr_models.installed(model_name, models_dir("gigaam"))
 
 
 def _start_live(source, folder, opts, recorder):
@@ -567,22 +467,6 @@ def _start_live(source, folder, opts, recorder):
     asr = lambda: live_mod.SpeechAsr(get_model, opts["model_name"], opts["device"])  # noqa: E731  loaded in its thread
     return live_mod.LiveTranscriber(source["id"], folder, asr, store=library, pauses=recorder.pauses,
                                     labels={"mic": BA_LABEL, "sys": OTHER_LABEL}).start()
-
-
-def _start_live_questions(source, window=None, generate=None):
-    """The question card for this recording (5.0 C4.3), or None when the setting `live_questions` is off or the
-    project's AI is not set up. It reads the transcript and the index through the store, never the audio; see
-    core/live_questions.py."""
-    if not settings.load_settings().get("live_questions", False):
-        return None
-    project = library.get_project(source["project_id"])
-    prefs, api_key, problem = _ai_prefs(project)
-    if problem:
-        return None
-    answer = live_questions_mod.answerer(library, project["id"], generate or _ask_generate(prefs, api_key),
-                                         skillset=_skillset(project["id"]))
-    return live_questions_mod.LiveQuestions(source["id"], library, answer,
-                                            window=window or live_questions_mod.WINDOW).start()
 
 
 def _start_silence_watch(source, folder, recorder):
@@ -670,19 +554,15 @@ def desktop_record_start():
         _recorder = DualChannelRecorder(recordings_dir(), {"mic": mic, "sys": sys_source})
         recording_id = _recorder.start(folder=folder)
         lang = data.get("lang") if data.get("lang") in AUTO_STOP_TEXT else "ru"
-        _session.update(source_id=source["id"], live=None, questions=None, silence=None, opts=opts, lang=lang,
+        _session.update(source_id=source["id"], live=None, silence=None, opts=opts, lang=lang,
                         stopped=None)
         try:
             _session["live"] = _start_live(source, folder, opts, _recorder)
         except Exception:               # live mode is a convenience: the recording runs without it
             job_log.exception("Live transcript could not start")
         try:
-            _session["questions"] = _start_live_questions(source)
-        except Exception:               # so is the question card
-            job_log.exception("Live questions could not start")
-        try:
             _session["silence"] = _start_silence_watch(source, folder, _recorder)
-        except Exception:               # and the auto-stop
+        except Exception:               # so is the auto-stop
             job_log.exception("Silence watch could not start")
     return jsonify({"ok": True, "recording_id": recording_id, "source_id": source["id"], "live": _live_state()})
 
@@ -734,8 +614,8 @@ def _finish_recording(opts, title=None, expect_source=None):
         result = _recorder.stop()
         _close_active_tap()
         source_id = _session["source_id"]
-        helpers = [_session.get(k) for k in ("live", "questions", "silence")]
-        _session.update(source_id=None, live=None, questions=None, silence=None)
+        helpers = [_session.get(k) for k in ("live", "silence")]
+        _session.update(source_id=None, live=None, silence=None)
     for helper in helpers:
         if helper is not None:
             helper.stop()                   # no provisional line is added after this
@@ -825,26 +705,12 @@ def _new_whisper_capture(mic, opts):
 
 
 def _whisper_final_text(path, opts):
-    """The final speech-recognition pass on the whisper's mic.wav: transcribe_longform when diarization's VAD is available (an HF
-    token), else the short-form pass on pieces cut at pauses (a whisper is at most 90 s). The e2e fake replaces this."""
-    import wave
-    import numpy as np
-    opts = opts or {"model_name": "v3_e2e_rnnt", "device": "cpu"}
+    """The final speech-recognition pass on the whisper's mic.wav. The e2e fake replaces this."""
+    opts = opts or {"model_name": settings.asr_model_for("ru"), "device": "cpu"}
     if not _asr_installed(opts["model_name"]):
         raise RuntimeError("Download the speech model in Settings first.")
     model = get_model(opts["model_name"], opts["device"])
-    if hf_token:
-        try:
-            return " ".join(s["text"].strip() for s in longform.transcribe_longform(model, path) if s["text"].strip())
-        finally:
-            longform.release_device_memory(model._device)
-    with wave.open(path, "rb") as r:
-        samples = np.frombuffer(r.readframes(r.getnframes()), dtype="<i2")
-    pieces = [p for _, p in live_mod.split_at_pauses(samples) if live_mod.has_speech(p) is not None]
-    if not pieces:
-        return ""
-    texts = live_mod.SpeechAsr(get_model, opts["model_name"], opts["device"]).transcribe(pieces)
-    return " ".join(t.strip() for t in texts if t and t.strip())
+    return " ".join(s["text"] for s in transcribe_file(model, path))
 
 
 def _whisper_complete(prefs, api_key):
@@ -856,31 +722,30 @@ def _whisper_complete(prefs, api_key):
 def _whisper_context():
     projects = library.list_projects()
     current = library.current_project()
-    labels = [lb["name"] for lb in library.list_labels(current["id"])]
-    return projects, current, labels
+    return projects, current
 
 
 def _parse_whisper(transcript, lang):
     """(items, error, needs_setup): the configured provider (a "Только локально" current project stays local); with no
     provider ready, the transcript as one note and the setup error."""
-    projects, current, labels = _whisper_context()
+    projects, current = _whisper_context()
     now = datetime.datetime.now()
     prefs, api_key, problem = _ai_prefs(current)
     if problem:
         body, _code = problem
-        return whisper_mod.fallback_items(transcript, now, projects, current["id"], labels), body.get_json()["error"], True
+        return whisper_mod.fallback_items(transcript, now, projects), body.get_json()["error"], True
     try:
-        items = whisper_mod.parse(transcript, _whisper_complete(prefs, api_key), now, lang, projects, current["id"],
-                                  labels, skillset=_skillset(current["id"]))
+        items = whisper_mod.parse(transcript, _whisper_complete(prefs, api_key), now, lang, projects,
+                                  skillset=_skillset(current["id"]))
         return items, None, False
     except Exception as e:                # the words are kept whatever the model does
         job_log.exception("Whisper parse failed")
-        return whisper_mod.fallback_items(transcript, now, projects, current["id"], labels), str(e), False
+        return whisper_mod.fallback_items(transcript, now, projects), str(e), False
 
 
 @app.route("/api/whispers/record/start", methods=["POST"])
 def api_whisper_start():
-    """Start listening: the microphone only, the same device choice as meetings; no consent sheet (it is the BA's own
+    """Start listening: the microphone only, the same device choice as meetings; no consent sheet (it is the user's own
     voice), the same microphone permission."""
     data = request.get_json(silent=True) or {}
     with _recorder_lock:
@@ -1021,29 +886,6 @@ def api_whisper_restore(whisper_id):
                                 "open": library.open_whispers()})
 
 
-@app.route("/api/whispers/<whisper_id>/to-question", methods=["POST"])
-def api_whisper_to_question(whisper_id):
-    """A Q atom in the given, else the linked, else the current project, quoting the transcript."""
-    d = request.get_json(silent=True) or {}
-    try:
-        w = library.get_whisper(whisper_id)
-        pid = d.get("project_id") or None
-        if not pid and w["project_id"]:
-            try:
-                pid = library.get_project(w["project_id"])["id"]
-            except StoreError:            # the linked project is gone: the soft link points nowhere
-                pid = None
-        pid = pid or library.current_project()["id"]
-        out = whisper_mod.to_question(library, w, pid)
-    except whisper_mod.AnalysisOff as e:
-        return jsonify({"error": str(e)}), 409
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404 if "not found" in str(e) else 400
-    _index_after(pid, is_source=False)
-    project = library.get_project(pid)
-    return jsonify({**out, "project_name": project["name"], "whisper": _whisper_payload(out["whisper"])})
-
-
 def _busy_state():
     """For the menu-bar item (core/hotkeys.py): is a meeting or a whisper being recorded."""
     rec = _recorder
@@ -1069,13 +911,6 @@ def api_hotkeys_status():
     """Whether the global hot keys are registered: "ok", "taken" (by the system or another app), "window" (⌘ plus one
     key stays a window-level key), "invalid", or "off" (not macOS, browser mode)."""
     return jsonify(hotkeys_mod.status())
-
-
-@app.route("/api/i18n/menu")
-def api_i18n_menu():
-    """The menu-bar titles (menu.* from i18n.js, exported by the build into static/app/menu.json)."""
-    lang = request.args.get("lang") or "en"
-    return jsonify({"lang": lang if lang in ("ru", "en") else "en", "strings": hotkeys_mod.menu_strings(lang)})
 
 
 def start_background():
@@ -1139,17 +974,12 @@ def _settings_payload():
         "local_model": prefs["local_model"],
         "hotkeys": prefs["hotkeys"],
         "live_transcription": prefs["live_transcription"],
-        "live_questions": prefs["live_questions"],
         "silence_stop_minutes": prefs["silence_stop_minutes"],
         "menubar": prefs["menubar"],
         "consent_reminder": prefs["consent_reminder"],
-        "embed_model": prefs["embed_model"],
         "recap_style": prefs["recap_style"],
         "notes_style": prefs["notes_style"],
-        "tuning": prefs["tuning"],
-        "asr_model_ru": prefs["asr_model_ru"],
-        "asr_model_multi": prefs["asr_model_multi"],
-        "asr_langs": _asr_langs(prefs),
+        "asr_langs": _asr_langs(),
         "claude_models": [{"id": m, "label": label} for m, label in settings.CLAUDE_MODELS],
     }
 
@@ -1165,9 +995,9 @@ def save_settings():
     global hf_token, _diarization_pipeline
     data = request.get_json(silent=True) or {}
     prefs = {k: data[k] for k in ("llm_provider", "claude_model", "local_model", "hotkeys",
-                                 "live_transcription", "live_questions",
-                                 "silence_stop_minutes", "menubar", "consent_reminder", "embed_model", "recap_style",
-                                 "notes_style", "tuning", "asr_model_ru", "asr_model_multi", "model") if k in data}
+                                 "live_transcription",
+                                 "silence_stop_minutes", "menubar", "consent_reminder", "recap_style",
+                                 "notes_style") if k in data}
     try:
         if prefs:
             settings.save_settings(prefs)
@@ -1199,12 +1029,26 @@ def api_stats():
     return jsonify({"period": period, **library.usage_stats(time.time() - span if span else None)})
 
 
+def _old_model_files():
+    """Model files of earlier versions that nothing uses any more: the GigaAM v1–v3 models and the Library's index model."""
+    return asr_models.old_files(models_dir("gigaam")) + local_llm.old_files()
+
+
+@app.route("/api/storage/old-models", methods=["DELETE"])
+def api_delete_old_models():
+    """Settings → Хранилище → "Удалить старые модели": only the files listed above, by their exact names."""
+    for path in _old_model_files():
+        os.remove(path)
+    return api_storage()
+
+
 @app.route("/api/storage")
 def api_storage():
     """Settings → Хранилище: the data folder, what it holds and its size on disk. Paths are built with os.path, so
     they carry the platform's separator (backslashes on Windows); the UI shows them as they are."""
     path = paths_mod.app_data_dir()
     return jsonify({"path": path, "logs": os.path.join(path, "logs", "jobs.log"), "counts": library.storage_counts(), "bytes": paths_mod.tree_bytes(path),
+                    "old_models": sum(os.path.getsize(p) for p in _old_model_files()),
                     "default": os.path.realpath(path) == os.path.realpath(paths_mod.default_data_dir()),
                     "movable": not paths_mod._override(), "moved_to": _data_move.get("moved_to")})
 
@@ -1291,55 +1135,6 @@ def api_local_llm_delete(model_id):
     return jsonify(local_llm.status())
 
 
-def _run_summary(job_id, text, title, prefs, api_key, source_id=None, project_id=None):
-    try:
-        project = library.get_project(project_id) if project_id else None
-        result = summarize(text, prefs, api_key, on_delta=lambda piece: jobs.append_partial(job_id, piece),
-                           title=title, skillset=_skillset(project_id), language_rule=language_rule(project))
-    except SummaryError as e:
-        jobs.fail(job_id, e)
-    except Exception as e:  # unexpected: keep the message, don't crash the worker
-        jobs.fail(job_id, f"Summary failed: {e}")
-    else:
-        model = model_name(prefs)
-        if source_id:                                   # the legacy route writes the 'brief' recap over the whole text
-            library.add_summary(source_id, prefs["llm_provider"], model, result, style="brief",
-                                through_idx=library.last_segment_idx(source_id))
-            _index_after(source_id)                     # the meeting's material text is its recap (5.0.9)
-        jobs.finish(job_id, {"summary": result, "provider": prefs["llm_provider"], "model": model,
-                             "source_id": source_id})
-
-
-@app.route("/summarize", methods=["POST"])
-def summarize_route():
-    """Summarise transcript text with the provider chosen in Settings (streams into the job)."""
-    data = request.get_json(silent=True) or {}
-    source_id, title = data.get("source_id"), data.get("title")
-    project = None
-    if source_id:
-        try:
-            source = library.get_source(source_id)
-        except StoreError as e:
-            return jsonify({"error": str(e)}), 404
-        project = library.get_project(source["project_id"])
-        title = title or source["title"]
-        kind_label = {"email": "Email", "document": "Document"}.get(source["kind"], "Call or meeting")
-        title = f"{kind_label} — {title}"
-        text = library.transcript_text(source_id)   # renamed speakers included
-    else:
-        text = (data.get("text") or "").strip()
-    if not text:
-        return jsonify({"error": "There is no transcript text to summarise."}), 400
-    prefs, api_key, problem = _ai_prefs(project)
-    if problem:
-        return problem
-    job_id = jobs.create("summarize", title or "")
-    jobs.set_progress(job_id, 0, "Writing summary…")
-    threading.Thread(target=_run_summary, args=(job_id, text, title, prefs, api_key, source_id,
-                                                project["id"] if project else None), daemon=True).start()
-    return jsonify({"job_id": job_id})
-
-
 def _request_project():
     """Project named in the request (form or JSON), else the current one."""
     data = request.get_json(silent=True) if request.is_json else None
@@ -1350,17 +1145,15 @@ def _request_project():
 def _transcription_options(values):
     """Validate model / device / flags from a form or JSON body; returns (options, error)."""
     # The UI sends the model of the meeting's language; a client that sends only the language gets the mapped model.
-    lang = values.get("asr_lang")
-    model_name = values.get("model") or (settings.asr_model_for(lang) if lang else "v3_e2e_rnnt")
-    if model_name not in AVAILABLE_MODELS:
+    model_name = values.get("model") or settings.asr_model_for(values.get("asr_lang"))
+    if model_name not in asr_models.BY_ID:
         return None, f"Unknown model: {model_name}"
     device = values.get("device", "cpu")
     if device == "cuda" and not CUDA_AVAILABLE:
         return None, "GPU requested but CUDA is not available. Install PyTorch with CUDA support — see README."
     if device == "mps" and not MPS_AVAILABLE:
         return None, "MPS requested but Apple Silicon GPU is not available."
-    flag = lambda k: str(values.get(k, "false")).lower() == "true"  # noqa: E731
-    return dict(model_name=model_name, diarize=flag("diarize"), word_timestamps=flag("word_timestamps"),
+    return dict(model_name=model_name, diarize=str(values.get("diarize", "false")).lower() == "true",
                 device=device), None
 
 
@@ -1391,8 +1184,8 @@ def _start_transcription(source, audio_path, opts):
     job_id = jobs.create("transcribe", source["title"])
     _transcribing[source["id"]] = job_id
     threading.Thread(target=run_job, daemon=True, args=(
-        job_id, audio_path, audio_path, opts["model_name"], opts["diarize"], opts["word_timestamps"],
-        opts["device"], source["id"], _recorded_channels(source))).start()
+        job_id, audio_path, opts["model_name"], opts["diarize"], opts["device"], source["id"],
+        _recorded_channels(source))).start()
     return job_id
 
 
@@ -1408,28 +1201,11 @@ def transcribe():
 
     upload = request.files["audio"]
     filename = os.path.basename(upload.filename or "upload")
-    title = os.path.splitext(filename)[0] or filename
-    is_email = os.path.splitext(filename)[1].lower() in EMAIL_EXTENSIONS
-    if is_email or is_transcript_file(filename):
-        # Text sources skip speech recognition (spec FR-SRC-03 AC2): a ready-made
-        # transcript (Teams/Zoom .vtt, .srt, .docx, .pdf, .txt…), an email (.eml/.msg),
-        # or a document such as an earlier specification.
-        data = upload.read(MAX_TRANSCRIPT_BYTES + 1)
+    if _is_text_file(filename):
         try:
-            result = parse_email_file(filename, data) if is_email else parse_transcript(filename, data)
-        except TranscriptError as e:
-            return jsonify({"error": f"Could not read this file: {e}"}), 400
-        if is_email:
-            kind, title = "email", result.get("title") or title
-        else:
-            # Speakers or timestamps make it a transcript; plain prose is a document.
-            timed = any(s.get("speaker") or s.get("start") is not None for s in result.get("segments", []))
-            kind = "transcript" if timed else "document"
-        source = library.create_source(project["id"], kind, title, original_filename=filename)
-        with open(os.path.join(library.source_dir(source), filename), "wb") as f:
-            f.write(data)
-        library.save_transcript(source["id"], result)
-        _index_after(source["id"])
+            source, result = _import_text(project, filename, upload.read(MAX_TRANSCRIPT_BYTES + 1))
+        except _ImportFailed as e:
+            return jsonify({"error": str(e)}), e.status
         job_id = jobs.create("import", source["title"])
         jobs.finish(job_id, {**result, "source_id": source["id"]})
         return jsonify({"job_id": job_id, "source_id": source["id"]})
@@ -1449,6 +1225,35 @@ class _ImportFailed(Exception):
     def __init__(self, message, status=400, source_id=None):
         super().__init__(message)
         self.status, self.source_id = status, source_id
+
+
+def _is_email(filename):
+    return os.path.splitext(filename)[1].lower() in EMAIL_EXTENSIONS
+
+
+def _is_text_file(filename):
+    return _is_email(filename) or is_transcript_file(filename)
+
+
+def _import_text(project, filename, data):
+    """A ready-made transcript (Teams/Zoom .vtt, .srt, .docx, .pdf, .txt…), an email (.eml/.msg) or a document → a source
+    that is ready at once, without speech recognition (spec FR-SRC-03 AC2): (source, result)."""
+    title = os.path.splitext(filename)[0] or filename
+    try:
+        result = parse_email_file(filename, data) if _is_email(filename) else parse_transcript(filename, data)
+    except TranscriptError as e:
+        raise _ImportFailed(f"Could not read this file: {e}")
+    if _is_email(filename):
+        kind, title = "email", result.get("title") or title
+    else:
+        # Speakers or timestamps make it a transcript; plain prose is a document.
+        timed = any(s.get("speaker") or s.get("start") is not None for s in result.get("segments", []))
+        kind = "transcript" if timed else "document"
+    source = library.create_source(project["id"], kind, title, original_filename=filename)
+    with open(os.path.join(library.source_dir(source), filename), "wb") as f:
+        f.write(data)
+    library.save_transcript(source["id"], result)
+    return source, result
 
 
 def _import_audio(project, filename, save, opts, kind="audio"):
@@ -1492,6 +1297,21 @@ def _download_entry(job_id, kind_label, st, cancel_url):
             "cancellable": True, "cancel_url": cancel_url, "started_at": None, "done": done, "total": total}
 
 
+CANCELLABLE = ("transcribe", "summarize")
+
+
+@app.route("/api/jobs/<job_id>/cancel", methods=["POST"])
+def api_cancel_job(job_id):
+    """Stop a transcription or a recap. Audio and the text there was before stay."""
+    job = jobs.get(job_id)
+    if job is None:
+        return jsonify({"error": "Job not found"}), 404
+    if job.get("kind") not in CANCELLABLE or not jobs.request_stop(job_id):
+        return jsonify({"error": "This job can't be cancelled."}), 409
+    transcription_queue.cancel(job_id)          # still waiting for its turn: it leaves the queue now
+    return jsonify({"ok": True})
+
+
 @app.route("/api/jobs")
 def api_jobs():
     """What the machine is doing now, for the status chip: running or queued jobs, downloads, the recorder."""
@@ -1500,10 +1320,11 @@ def api_jobs():
         pct = job.get("progress")
         out.append({"id": job["id"], "kind": job.get("kind"), "label": job.get("label") or "",
                     "progress": pct if pct else None, "message": job.get("progress_msg") or "",
-                    "cancellable": False, "cancel_url": None, "started_at": job.get("started_at")})
+                    "cancellable": job.get("kind") in CANCELLABLE and not job.get("stop"),
+                    "cancel_url": f"/api/jobs/{job['id']}/cancel", "started_at": job.get("started_at")})
     st = local_llm.installer.status()
     if st.get("status") in ("downloading", "verifying"):
-        model = local_llm._any_model(st.get("model"))
+        model = local_llm.MODELS_BY_ID.get(st.get("model"))
         out.append(_download_entry("local-llm", model.label if model else st.get("model"), st, "/api/local-llm/cancel"))
     st = asr_downloads.status()
     if st and st.get("status") in ("downloading", "verifying"):
@@ -1511,6 +1332,33 @@ def api_jobs():
     with _recorder_lock:
         rec = _recorder.status() if _recorder is not None else None
     return jsonify({"jobs": out, "recording": rec if rec and rec.get("recording") else None})
+
+
+# ── Claude and other AI apps: the local MCP server (core/mcp_server.py runs as their own process) ──
+
+def _mcp_call(fn):
+    try:
+        return jsonify(fn())
+    except claude_connect.ConnectError as e:
+        return jsonify({"error": str(e), "code": e.code}), 400
+    except OSError as e:
+        return jsonify({"error": str(e), "code": "unwritable"}), 500
+
+
+@app.route("/api/mcp")
+def api_mcp():
+    return _mcp_call(lambda: {**claude_connect.status(), "hidden_projects": sum(p["local_only"] for p in library.list_projects())})
+
+
+@app.route("/api/mcp/connect", methods=["POST"])
+def api_mcp_connect():
+    """Settings → Claude → Подключить: one entry in Claude Desktop's config."""
+    return _mcp_call(claude_connect.connect)
+
+
+@app.route("/api/mcp/disconnect", methods=["POST"])
+def api_mcp_disconnect():
+    return _mcp_call(claude_connect.disconnect)
 
 
 # ── First run (5.0 C8): onboarding state, permissions, discovery ─────────────
@@ -1598,7 +1446,7 @@ def api_permissions_open_settings(which):
 
 @app.route("/api/discover")
 def api_discover():
-    """Candidate files for the first run's Материалы step; ?folder= lists a folder the BA typed instead."""
+    """Candidate files for the first run's recordings step; ?folder= lists a folder typed there instead."""
     folder = (request.args.get("folder") or "").strip()
     if folder:
         folder = os.path.expanduser(folder)
@@ -1612,7 +1460,7 @@ def api_discover():
 @app.route("/api/discover/import", methods=["POST"])
 def api_discover_import():
     """{paths, project_id, options?}: audio and video become meetings (transcription queued as for a dropped file),
-    documents become materials. The files are copied; the originals stay where they are."""
+    transcripts, documents and emails become sources with their text. The files are copied; the originals stay put."""
     data = request.get_json(silent=True) or {}
     try:
         project = library.get_project(data["project_id"]) if data.get("project_id") else library.current_project()
@@ -1621,7 +1469,7 @@ def api_discover_import():
     opts, error = _transcription_options(data.get("options") or {})
     if error:
         return jsonify({"error": error}), 400
-    meetings, added, failed = [], [], []
+    meetings, failed = [], []
     for path in data.get("paths") or []:
         name = os.path.basename(str(path))
         try:
@@ -1636,13 +1484,13 @@ def api_discover_import():
                 meetings.append({"source_id": source["id"], "job_id": job_id})
             elif kind == "document":
                 with open(path, "rb") as f:
-                    added.append(materials.import_file(library, project, name, f.read(materials.MAX_BYTES + 1))["id"])
+                    source, _ = _import_text(project, name, f.read(MAX_TRANSCRIPT_BYTES + 1))
+                meetings.append({"source_id": source["id"], "job_id": None})
             else:
                 raise _ImportFailed("unsupported file type")
-        except (_ImportFailed, materials.MaterialError, StoreError, OSError) as e:
+        except (_ImportFailed, StoreError, OSError) as e:
             failed.append(f"{name}: {e}")
-    return jsonify({"meetings": meetings, "materials": added, "failed": failed,
-                    "index_job": _index_after(project["id"], is_source=False) if added else None})
+    return jsonify({"meetings": meetings, "failed": failed})
 
 
 # ── Library API (projects, sources) ──────────────────────────────────────────
@@ -1665,16 +1513,14 @@ def api_projects():
 @app.route("/api/projects", methods=["POST"])
 def api_create_project():
     data = request.get_json(silent=True) or {}
-    return _store_call(library.create_project, data.get("name"), bool(data.get("local_only")),
-                       bool(data.get("analysis", True)))
+    return _store_call(library.create_project, data.get("name"), bool(data.get("local_only")))
 
 
 @app.route("/api/projects/<project_id>", methods=["PATCH"])
 def api_update_project(project_id):
     data = request.get_json(silent=True) or {}
     return _store_call(library.update_project, project_id,
-                       **{k: data[k] for k in ("name", "local_only", "archived", "language", "jira_quotes", "auto_extract",
-                                                "analysis", "asr_lang") if k in data})
+                       **{k: data[k] for k in ("name", "local_only", "archived", "language", "asr_lang") if k in data})
 
 
 @app.route("/api/projects/<project_id>/current", methods=["POST"])
@@ -1694,137 +1540,7 @@ def api_sources(project_id):
     return jsonify({"sources": library.list_sources(project_id, q=request.args.get("q"), sort=sort)})
 
 
-@app.route("/api/projects/<project_id>/status")
-def api_project_status(project_id):
-    """Per-step state for the sidebar and the project home. Staleness flows downstream (PM-03):
-    a changed atom makes the document stale, which makes the backlog and the Jira step stale too."""
-    try:
-        project = library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    stats = library.atom_stats(project_id)
-    docs = library.documents(project_id)
-    doc = frd.requirements_document(library, project_id) if docs else None
-    latest = library.version(doc["id"]) if doc else None
-    stale = frd.staleness(library, project_id, latest) if latest else None
-    others_stale = 0
-    for d in docs:
-        if doc and d["id"] == doc["id"]:
-            continue
-        v = library.version(d["id"])
-        st = frd.staleness(library, project_id, v) if v else None
-        others_stale += bool(st and st["stale"])
-    items = library.backlog(project_id)
-    bl_stale = backlog.stale(library, project_id)["stale"] if items else False
-    doc_stale = bool(stale and stale["stale"])
-    local = jira.local_status(library, project_id)
-    questions = [a for a in library.list_atoms(project_id, type="question") if a["status"] != "rejected"]
-    actions = [a for a in library.list_actions(project_id) if a["status"] == "open"]
-    sources = library.list_sources(project_id)
-    return jsonify({
-        "sources": len(sources),
-        "processing": sum(1 for s in sources if s["status"] == "processing"),
-        "atoms": {"review": stats["pending"], "total": stats["total"], "accepted": stats["accepted"],
-                  "conflicts": stats["open_conflicts"]},
-        "document": {"version": latest["number"] if latest else None, "stale": doc_stale, "count": len(docs),
-                     "others_stale": others_stale,
-                     "status": latest.get("status") if latest else None, "changed": (stale or {}).get("changed", 0)
-                     + (stale or {}).get("added", 0) + (stale or {}).get("removed", 0)},
-        "backlog": {"items": len(items), "included": sum(1 for i in items if i["included"]),
-                    "stale": bl_stale or (doc_stale and bool(items))},
-        "export": {"pushed": local["pushed"], "pending": local["pending"],
-                   "stale": bool(local["pushed"]) and (bool(local["pending"]) or doc_stale or bl_stale),
-                   "orphans": len(library.jira_orphans(project_id))},
-        "open_items": {"questions": sum(1 for q in questions if q.get("q_state") != "answered"),
-                       "actions": len(actions)},
-        "project": {"name": project["name"], "local_only": project["local_only"]},
-    })
-
-
-# ── open items, activity, project files (PM review) ─────────────────────────
-
-@app.route("/api/projects/<project_id>/actions")
-def api_actions(project_id):
-    return _store_call(lambda: {"actions": library.list_actions(project_id)})
-
-
-@app.route("/api/projects/<project_id>/actions", methods=["POST"])
-def api_add_action(project_id):
-    d = request.get_json(silent=True) or {}
-
-    def add():
-        library.get_project(project_id)
-        library.add_actions(project_id, d.get("source_id"), [{"text": d.get("text"), "owner": d.get("owner"), "due": d.get("due")}])
-        return {"actions": library.list_actions(project_id)}
-    return _store_call(add)
-
-
-@app.route("/api/actions/<action_id>", methods=["PATCH"])
-def api_update_action(action_id):
-    return _store_call(lambda: (library.update_action(action_id, **(request.get_json(silent=True) or {})), {"ok": True})[1])
-
-
-@app.route("/api/actions/<action_id>", methods=["DELETE"])
-def api_delete_action(action_id):
-    return _store_call(lambda: (library.delete_action(action_id), {"ok": True})[1])
-
-
-@app.route("/api/projects/<project_id>/followup")
-def api_followup(project_id):
-    """The follow-up email: open questions, conflicts waiting for the client, action items (PM-15)."""
-    try:
-        project = library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    lang = request.args.get("lang") or ({"ru": "ru", "en": "en"}.get(project.get("language")) or "ru")
-    return jsonify(exports.followup(library, project_id, lang))
-
-
-@app.route("/api/projects/<project_id>/followup/sent", methods=["POST"])
-def api_followup_sent(project_id):
-    """The BA sent the email: its questions are now "asked"."""
-    ids = (request.get_json(silent=True) or {}).get("question_ids") or []
-
-    def mark():
-        for qid in ids:
-            atom = library.get_atom(qid)
-            if atom["project_id"] == project_id and atom.get("q_state") != "answered":
-                library.update_atom(qid, q_state="asked")
-        library.audit_event("project", project_id, "followup_sent", after={"questions": len(ids)})
-        return {"marked": len(ids)}
-    return _store_call(mark)
-
-
-@app.route("/api/projects/<project_id>/activity")
-def api_activity(project_id):
-    since = request.args.get("since")
-    return _store_call(lambda: {"entries": library.activity(project_id, min(int(request.args.get("limit", 100)), 500),
-                                                            float(since) if since else None)})
-
-
-@app.route("/api/projects/<project_id>/suggestions")
-def api_suggestions(project_id):
-    """Rules proposed from repeated review decisions (bet 4.3)."""
-    lang = request.args.get("lang") or "ru"
-    return _store_call(lambda: {"suggestions": suggest.suggestions(library, project_id, lang)})
-
-
-@app.route("/api/projects/<project_id>/suggestions/apply", methods=["POST"])
-def api_apply_suggestion(project_id):
-    d = request.get_json(silent=True) or {}
-    if not (d.get("rule") or "").strip():
-        return jsonify({"error": "no rule"}), 400
-    try:
-        name = suggest.apply(library, project_id, d["rule"], d.get("lang") or "ru")
-    except (StoreError, skills.SkillError) as e:
-        return jsonify({"error": str(e)}), 400
-    library.audit_event("project", project_id, "rule_from_review", after={"skill": name, "rule": d["rule"][:500]})
-    return jsonify({"skill": name})
-
-
-@app.route("/api/projects/<project_id>/jira/orphans/<key>/forget", methods=["POST"])
-def api_forget_orphan(project_id, key):
-    return _store_call(lambda: (library.forget_jira_orphan(project_id, key), {"orphans": library.jira_orphans(project_id)})[1])
+# ── project files ─────────────────────────────────────────────────────────────
 
 
 @app.route("/api/projects/<project_id>/export.zip")
@@ -1866,6 +1582,7 @@ def api_import_project():
         return jsonify({"error": str(e)}), 400
     for src in data["tables"].get("sources") or []:
         folder = library.source_dir(library.get_source(src["id"]))
+        os.makedirs(folder, exist_ok=True)
         prefix = f"sources/{src['id']}/"
         for name in z.namelist():
             if name.startswith(prefix) and "/" not in name[len(prefix):] and ".." not in name:
@@ -1891,7 +1608,7 @@ def notify(title, text):
 
 @app.route("/api/notify", methods=["POST"])
 def api_notify():
-    """A system notification when a long job finishes and the BA is elsewhere (PM-30)."""
+    """A system notification when a long job finishes and the window is not in front (PM-30)."""
     d = request.get_json(silent=True) or {}
     return jsonify({"shown": notify(d.get("title"), d.get("text"))})
 
@@ -1932,9 +1649,6 @@ def api_source(source_id):
                                   for k, v in summaries.items()},
                     # legacy: the summary of the current style, else the newest of any style
                     "summary": summaries.get(current) or library.latest_summary(source_id),
-                    "atom_marks": library.atom_marks(source_id),
-                    # 5.0.9: a ready meeting is in Материалы too; its labels show on its page
-                    "in_library": library.is_material(source_id), "labels": library.material_labels(source_id),
                     "audio_url": f"/api/sources/{source_id}/audio" if source.get("audio_file") else None,
                     "audio_files": _audio_files(source)})
 
@@ -1942,7 +1656,7 @@ def api_source(source_id):
 @app.route("/api/sources/<source_id>/live")
 def api_source_live(source_id):
     """The transcript as it grows while the meeting is recorded (5.0 C4.1): the lines after `after`; the silence
-    counter, the question card and, once the recording stopped by itself, why (C4.3)."""
+    counter and, once the recording stopped by itself, why (C4.3)."""
     try:
         library.get_source(source_id)
         after = int(request.args.get("after", -1))
@@ -1956,7 +1670,6 @@ def api_source_live(source_id):
         mine = bool(st and st["recording"] and _session["source_id"] == source_id)
         live = _live_state(source_id) if mine else "off"
         watch = _session.get("silence") if mine else None
-        questions = _session.get("questions") if mine else None
         stopped = _session.get("stopped")
     paused = bool(mine and st["paused"])
     stopped = stopped if stopped and stopped["source_id"] == source_id and not mine else None
@@ -1964,18 +1677,8 @@ def api_source_live(source_id):
                     "elapsed": st["elapsed"] if mine else 0, "live": live,
                     "listening": mine and not paused and live != "off",
                     "silence": int(watch.silent) if watch else 0, "silence_stop": watch.limit if watch else 0,
-                    "question": questions.current() if questions else None,
                     "stopped": stopped and {"reason": stopped["reason"], "minutes": stopped["minutes"],
                                             "job_id": stopped["job_id"]}})
-
-
-@app.route("/api/sources/<source_id>/live/question/dismiss", methods=["POST"])
-def api_live_question_dismiss(source_id):
-    """"Скрыть" (or "Добавить в заметки") on the question card: it is not shown again."""
-    card_id = (request.get_json(silent=True) or {}).get("id")
-    with _recorder_lock:
-        questions = _session.get("questions") if _session["source_id"] == source_id else None
-    return jsonify({"ok": True, "dismissed": bool(questions and questions.dismiss(card_id))})
 
 
 # ── meeting notes and recap styles (5.0 C3) ──────────────────────────────────
@@ -1984,53 +1687,7 @@ def api_save_notes(source_id):
     text = (request.get_json(silent=True) or {}).get("text")
     if not isinstance(text, str):
         return jsonify({"error": "text must be a string"}), 400
-    out = _store_call(meeting_notes.save_notes, library, source_id, text)
-    if out[1] == 200:
-        _index_notes_later(source_id)
-    return out
-
-
-@app.route("/api/sources/<source_id>/notes/append", methods=["POST"])
-def api_append_note(source_id):
-    try:
-        out = _store_call(meeting_notes.append_note, library, source_id, (request.get_json(silent=True) or {}).get("line"))
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    if out[1] == 200:
-        _index_notes_later(source_id)
-    return out
-
-
-# A meeting's notes are part of its material text (5.0.10): a save schedules an index pass NOTES_INDEX_DELAY seconds
-# after the last save of the project's notes (autosave fires a second after each pause in typing, so a pass per save
-# would re-embed all the time). One timer per project; a later save restarts it.
-NOTES_INDEX_DELAY = 20.0
-_notes_timers = {}
-_notes_timers_lock = threading.Lock()
-
-
-def _index_notes_later(source_id):
-    try:
-        if not library.is_material(source_id):           # a meeting not in the library yet (still recording)
-            return
-        pid = library.get_source(source_id)["project_id"]
-    except Exception:
-        job_log.exception("could not schedule the index after the notes")
-        return
-
-    def fire():
-        with _notes_timers_lock:
-            if _notes_timers.get(pid) is timer:
-                del _notes_timers[pid]
-        _index_after(pid, is_source=False)
-    with _notes_timers_lock:
-        old = _notes_timers.get(pid)
-        if old is not None:
-            old.cancel()
-        timer = threading.Timer(NOTES_INDEX_DELAY, fire)
-        timer.daemon = True
-        _notes_timers[pid] = timer
-        timer.start()
+    return _store_call(meeting_notes.save_notes, library, source_id, text)
 
 
 def _recap_generate(prefs, api_key):
@@ -2044,13 +1701,13 @@ def _run_recap(job_id, source_id, style, incremental, prefs, api_key, project):
                                   _skillset(project["id"]), prefs["llm_provider"], model_name(prefs),
                                   language_rule(project), on_delta=lambda piece: jobs.append_partial(job_id, piece),
                                   concise=prefs.get("notes_style") == "concise")
+    except JobCancelled:
+        jobs.cancel(job_id)
     except (SummaryError, ValueError, StoreError) as e:
         jobs.fail(job_id, e)
     except Exception as e:  # unexpected: keep the message, don't crash the worker
         jobs.fail(job_id, f"Recap failed: {e}")
     else:
-        if not row["unchanged"]:
-            _index_after(source_id)                     # the new recap is the meeting's material text (5.0.9)
         jobs.finish(job_id, {"summary": row["text"], "style": style, "model": row["model"], "provider": row["provider"],
                              "through_idx": row["through_idx"], "incremental": row["incremental"],
                              "unchanged": row["unchanged"], "source_id": source_id})
@@ -2080,80 +1737,15 @@ def api_recap(source_id):
     return jsonify({"job_id": job_id, "job": job_id})
 
 
-# ── Спросить (5.0 C6) ────────────────────────────────────────────────────────
-def _ask_generate(prefs, api_key):
-    """The model call of an answer (and of the question card); the e2e fake server replaces this."""
-    return lambda system, user, on_delta: summarize_mod.generate(system, user, prefs, api_key, on_delta)
-
-
-ASK_PROGRESS = {"search": (10, "Searching the project…"), "generate": (40, "Writing the answer…")}
-
-
-def _run_ask(job_id, project, question, context_only, prefs, api_key):
-    try:
-        out = ask_mod.answer(library, project["id"], question, context_only, _ask_generate(prefs, api_key),
-                             skillset=_skillset(project["id"]), model=model_name(prefs),
-                             language_rule=language_rule(project),
-                             on_delta=lambda piece: jobs.append_partial(job_id, piece),
-                             on_stage=lambda st: jobs.set_progress(job_id, *ASK_PROGRESS[st]))
-    except (SummaryError, ValueError, StoreError) as e:
-        jobs.fail(job_id, e)
-    except Exception as e:  # unexpected: keep the message, don't crash the worker
-        job_log.exception("Answer failed")
-        jobs.fail(job_id, f"Answer failed: {e}")
-    else:
-        jobs.finish(job_id, out)
-
-
-@app.route("/api/projects/<project_id>/ask", methods=["POST"])
-def api_ask(project_id):
-    """A question across the project's meetings, requirements and materials; the answer streams into the job."""
-    data = request.get_json(silent=True) or {}
-    question = str(data.get("question") or "").strip()
-    try:
-        project = library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    if not question:
-        return jsonify({"error": "Ask a question first."}), 400
-    prefs, api_key, problem = _ai_prefs(project)
-    if problem:
-        return problem
-    job_id = jobs.create("ask", question[:80])
-    jobs.set_progress(job_id, *ASK_PROGRESS["search"])
-    threading.Thread(target=_run_ask, args=(job_id, project, question, data.get("context_only", True) is not False,
-                                            prefs, api_key), daemon=True).start()
-    return jsonify({"job": job_id, "job_id": job_id})
-
-
-@app.route("/api/projects/<project_id>/ask/history")
-def api_ask_history(project_id):
-    """The project's questions, newest first; whether there is anything to ask about and whether the index works."""
-    try:
-        library.get_project(project_id)
-        limit = int(request.args.get("limit") or 50)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    except ValueError:
-        return jsonify({"error": "limit must be a number"}), 400
-    return jsonify({"items": library.ask_history(project_id, limit), "searchable": library.has_searchable(project_id),
-                    "indexed": local_index.available()})
-
-
-@app.route("/api/ask/<ask_id>", methods=["DELETE"])
-def api_ask_delete(ask_id):
-    return _store_call(library.delete_ask, ask_id)
-
-
 @app.route("/api/sources/<source_id>/segments/<int:idx>", methods=["PATCH"])
 def api_edit_segment(source_id, idx):
-    """Correct a recognition error; returns atoms whose quote no longer matches (PM-25)."""
+    """Correct a recognition error (PM-25)."""
     return _store_call(library.edit_segment, source_id, idx, (request.get_json(silent=True) or {}).get("text"))
 
 
 @app.route("/api/consent", methods=["POST"])
 def api_consent():
-    """The BA confirmed the participants know the call is recorded (FR-SRC-02, PM-05)."""
+    """The user confirmed the participants know the call is recorded (FR-SRC-02, PM-05)."""
     d = request.get_json(silent=True) or {}
     pid = d.get("project_id") or library.current_project()["id"]
     library.audit_event("project", pid, "recording_consent", after={"note": (d.get("note") or "")[:200]})
@@ -2187,165 +1779,6 @@ def api_restore_source(source_id):
     return _store_call(lambda: (library.restore_source(source_id), {"ok": True})[1])
 
 
-# ── Материалы, labels and keyword search (5.0 C5) ────────────────────────────
-
-def _material_payload(m, full=False):
-    """A material for the client: the preview instead of the whole text, unless `full`."""
-    text = m.pop("text", "") or ""
-    m.pop("parts", None)
-    out = {**m, "preview": text[:library.PREVIEW_CHARS], "has_file": bool(m.get("path") and os.path.exists(m["path"]))}
-    if full:
-        out["text"] = text
-    return out
-
-
-def _material_call(fn, *args, **kwargs):
-    try:
-        return jsonify(fn(*args, **kwargs)), 200
-    except (StoreError, materials.MaterialError) as e:
-        return jsonify({"error": str(e)}), 404 if "not found" in str(e) else 400
-
-
-# Meetings and the Шёпоты row are back-filled into the library when the database opens (5.0.9, 5.0.10), with no
-# chunks: the first time a project's library is read in this run, a pass is scheduled if any material has none.
-_backfill_indexed = set()
-
-
-def _index_backfill(project_id):
-    if project_id in _backfill_indexed:
-        return None
-    _backfill_indexed.add(project_id)
-    try:
-        if library.unindexed_materials(project_id):
-            return _index_after(project_id, is_source=False)
-    except Exception:
-        job_log.exception("could not check the index after the back-fill")
-    return None
-
-
-@app.route("/api/projects/<project_id>/materials", methods=["GET"])
-def api_materials(project_id):
-    try:
-        library.get_project(project_id)
-        a = request.args
-        rows = library.list_materials(project_id, kind=a.get("kind") or None, label=a.get("label") or None, q=a.get("q"))
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404 if "not found" in str(e) else 400
-    return jsonify({"materials": rows, "index_job": _index_backfill(project_id)})
-
-
-def _run_folder_import(job_id, project, folder):
-    def progress(done, total, name):
-        jobs.set_progress(job_id, int(100 * done / max(total, 1)), f"{done}/{total} {name}".strip())
-    try:
-        result = materials.import_folder(library, project, folder, progress)
-    except Exception as e:
-        jobs.fail(job_id, str(e))
-    else:
-        jobs.finish(job_id, result)
-        _index_after(project["id"], is_source=False)
-
-
-@app.route("/api/projects/<project_id>/materials", methods=["POST"])
-def api_add_materials(project_id):
-    """Multipart files, or JSON {url}, {text, title} or {folder} (a job). Files, links and text are imported at once."""
-    try:
-        project = library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    if request.files:
-        uploads = request.files.getlist("files") + request.files.getlist("file")
-        done, failed = [], []
-        for up in uploads:
-            name = os.path.basename(up.filename or "file")
-            try:
-                done.append(_material_payload(materials.import_file(library, project, name,
-                                                                    up.read(materials.MAX_BYTES + 1))))
-            except (materials.MaterialError, StoreError) as e:
-                failed.append(f"{name}: {e}")
-        if not done and failed:
-            return jsonify({"error": "; ".join(failed), "failed": failed}), 400
-        return jsonify({"materials": done, "failed": failed,
-                        "index_job": _index_after(project_id, is_source=False) if done else None})
-    data = request.get_json(silent=True) or {}
-    if "meeting" in (data.get("kind"), data.get("material_kind")):
-        return jsonify({"error": "a meeting joins the library by itself once it is transcribed"}), 400
-    try:
-        if data.get("folder"):
-            materials.folder_files(data["folder"])           # a wrong path fails here, not inside the job
-            job_id = jobs.create("import", os.path.basename(os.path.normpath(data["folder"])))
-            jobs.set_progress(job_id, 0, "")
-            threading.Thread(target=_run_folder_import, args=(job_id, project, data["folder"]), daemon=True).start()
-            return jsonify({"job_id": job_id})
-        if data.get("url"):
-            m = materials.import_url(library, project, data["url"])
-        elif data.get("text") is not None:
-            m = materials.import_text(library, project, data.get("text"), data.get("title"))
-        else:
-            return jsonify({"error": "send files, a url, a text or a folder"}), 400
-    except (materials.MaterialError, StoreError) as e:
-        return jsonify({"error": str(e)}), 400
-    return jsonify({"materials": [_material_payload(m)], "failed": [],
-                    "index_job": _index_after(project_id, is_source=False)})
-
-
-@app.route("/api/materials/<material_id>", methods=["GET"])
-def api_material(material_id):
-    return _material_call(lambda: _material_payload(library.get_material(material_id), request.args.get("full") == "1"))
-
-
-@app.route("/api/materials/<material_id>", methods=["PATCH"])
-def api_update_material(material_id):
-    data = request.get_json(silent=True) or {}
-    return _material_call(lambda: _material_payload(library.update_material(material_id, **data)))
-
-
-@app.route("/api/materials/<material_id>", methods=["DELETE"])
-def api_delete_material(material_id):
-    """Soft delete, like a source: POST /api/sources/<id>/restore (or /api/materials/<id>/restore) undoes it."""
-    def delete():
-        m = library.get_material(material_id)
-        if m["material_kind"] == "meeting":
-            raise StoreError("a meeting is deleted in Meetings (Встречи), not in the library")
-        if m["shown_as"] == "whispers":
-            raise StoreError("whispers are kept in Шепнуть (Whisper), not deleted from the library")
-        library.delete_source(material_id)
-        return {"ok": True}
-    return _material_call(delete)
-
-
-@app.route("/api/materials/<material_id>/restore", methods=["POST"])
-def api_restore_material(material_id):
-    return _material_call(lambda: (library.restore_source(material_id), {"ok": True})[1])
-
-
-@app.route("/api/materials/<material_id>/resync", methods=["POST"])
-def api_resync_material(material_id):
-    def run():
-        m = library.get_material(material_id)
-        return _material_payload(materials.resync(library, library.get_project(m["project_id"]), material_id))
-    return _material_call(run)
-
-
-@app.route("/api/materials/<material_id>/open", methods=["POST"])
-def api_open_material(material_id):
-    """Open the library's copy of the file with its default app (desktop only; the browser shows the text)."""
-    try:
-        m = library.get_material(material_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    path = m.get("path")
-    if not IS_DESKTOP or not path or not os.path.exists(path):
-        return jsonify({"error": "no file to open here"}), 400
-    if sys.platform == "darwin":
-        subprocess.Popen(["open", path])
-    elif sys.platform == "win32":
-        os.startfile(path)  # noqa: S606 — the library's own copy of the user's file
-    else:
-        subprocess.Popen(["xdg-open", path])
-    return jsonify({"ok": True, "path": path})
-
-
 @app.route("/api/projects/<project_id>/search")
 def api_search(project_id):
     try:
@@ -2356,169 +1789,6 @@ def api_search(project_id):
     except ValueError:
         return jsonify({"error": "limit must be a number"}), 400
     return jsonify({"hits": library.search(project_id, request.args.get("q"), limit)})
-
-
-@app.route("/api/projects/<project_id>/labels", methods=["GET"])
-def api_labels(project_id):
-    return _material_call(lambda: (library.get_project(project_id), {"labels": library.list_labels(project_id)})[1])
-
-
-@app.route("/api/projects/<project_id>/labels", methods=["POST"])
-def api_create_label(project_id):
-    """{name, seed_material_id?} → {label, assigned: [material ids], auto: [{id, score}], index}. The seed gets the label
-    (by hand); with the index, materials close to the seed (or, without a seed, to the label's name) get it too."""
-    data = request.get_json(silent=True) or {}
-
-    def create():
-        seed = data.get("seed_material_id")
-        if seed:
-            m = library.get_material(seed)
-            if m["project_id"] != project_id:
-                raise StoreError("the material belongs to another project")
-        label = library.create_label(project_id, data.get("name"))
-        assigned, auto, ready = [], [], local_index.available()
-        if seed and library.assign_label(seed, label["id"], by="user"):
-            assigned.append(seed)
-        if ready:
-            try:
-                auto = local_index.auto_assign_label(library, project_id, label, seed)
-            except (local_index.IndexUnavailable, local_llm.LocalModelError) as e:
-                job_log.warning("auto labels for %s: %s", label["id"], e)
-                ready = False
-        local_index.refresh_centroid(library, label["id"])
-        assigned += [a["id"] for a in auto]
-        return {"label": {**label, "count": len(assigned)}, "assigned": assigned, "auto": auto, "index": ready}
-    return _material_call(create)
-
-
-@app.route("/api/labels/<label_id>", methods=["DELETE"])
-def api_delete_label(label_id):
-    return _material_call(lambda: (library.delete_label(label_id), {"ok": True})[1])
-
-
-@app.route("/api/materials/<material_id>/labels/<label_id>", methods=["POST"])
-def api_assign_label(material_id, label_id):
-    def assign():
-        library.assign_label(material_id, label_id, by="user")
-        local_index.refresh_centroid(library, label_id)
-        return {"labels": library.get_material(material_id)["labels"]}
-    return _material_call(assign)
-
-
-@app.route("/api/materials/<material_id>/labels/<label_id>", methods=["DELETE"])
-def api_unassign_label(material_id, label_id):
-    """An automatic label taken off leaves a tombstone, so auto runs never put it back."""
-    def unassign():
-        library.unassign_label(material_id, label_id)
-        local_index.refresh_centroid(library, label_id)
-        return {"labels": library.get_material(material_id)["labels"]}
-    return _material_call(unassign)
-
-
-# ── the local index (5.0 C5): related materials, the graph, "Где используется" ──
-_index_pending = {}       # project id → the job id of an index pass that has not started yet
-_index_lock = threading.Lock()
-
-
-def schedule_index(project_id, force_material=None):
-    """Queue an index pass for the project. A pass already waiting covers this request too; one already running
-    does not (what changed after it started needs another), so at most one runs and one waits per project.
-    Nothing happens while the index model is not downloaded."""
-    if not local_index.available():
-        return None
-    with _index_lock:
-        waiting = _index_pending.get(project_id)
-        if waiting and not force_material:
-            return waiting
-        try:
-            name = library.get_project(project_id)["name"]
-        except StoreError:
-            return None
-        job_id = jobs.create("index", name)
-        jobs.set_progress(job_id, 0, "")
-        _index_pending[project_id] = job_id
-    threading.Thread(target=_run_index, args=(job_id, project_id, force_material), daemon=True).start()
-    return job_id
-
-
-def _run_index(job_id, project_id, force_material=None):
-    def progress(done, total):
-        jobs.set_progress(job_id, int(100 * done / max(total, 1)), f"{done}/{total}")
-
-    def work():
-        with _index_lock:
-            if _index_pending.get(project_id) == job_id:
-                del _index_pending[project_id]          # changes from now on need another pass
-        return local_index.index_project(library, project_id, progress, force_material=force_material)
-    try:
-        result = index_queue.run(job_id, work)
-    except Exception as e:
-        job_log.exception("Index job %s failed", job_id)
-        jobs.fail(job_id, e)
-    else:
-        jobs.finish(job_id, result)
-
-
-def _index_after(source_or_project_id, is_source=True):
-    """A trigger (import, transcript saved, atoms added): never fails the request that caused it."""
-    try:
-        pid = library.get_source(source_or_project_id)["project_id"] if is_source else source_or_project_id
-        return schedule_index(pid)
-    except Exception:
-        job_log.exception("could not schedule the index")
-        return None
-
-
-@app.route("/api/projects/<project_id>/index", methods=["POST"])
-def api_index_project(project_id):
-    """{material_id?}: bring the project's index up to date; with a material, re-embed that one from scratch."""
-    data = request.get_json(silent=True) or {}
-    try:
-        library.get_project(project_id)
-        if data.get("material_id") and library.get_material(data["material_id"])["project_id"] != project_id:
-            raise StoreError("the material belongs to another project")
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404 if "not found" in str(e) else 400
-    return jsonify({"job_id": schedule_index(project_id, data.get("material_id")), **local_index.info()})
-
-
-@app.route("/api/materials/<material_id>/related")
-def api_material_related(material_id):
-    """The 5 materials most like this one, by their best pair of chunks: {related: [{id, title, ext, kind, score}]}."""
-    def related():
-        m = library.get_material(material_id)
-        info = local_index.info()
-        if not info["available"]:
-            return {"related": [], **info}
-        rows = {x["id"]: x for x in library.list_materials(m["project_id"])}
-        out = [{"id": sid, "title": rows[sid]["title"], "ext": rows[sid]["ext"], "kind": rows[sid]["material_kind"],
-                "shown_as": rows[sid]["shown_as"], "score": score} for sid, score in local_index.related(library, m["project_id"], material_id) if sid in rows]
-        return {"related": out, **info}
-    return _material_call(related)
-
-
-@app.route("/api/projects/<project_id>/materials/graph")
-def api_materials_graph(project_id):
-    """{nodes: [{id, title, ext, kind, label, color}], edges: [{a, b, w}], truncated, indexed}: the graph view.
-    `indexed` (5.0.10): how many materials have chunks; with none the library shows the list, not an empty graph."""
-    def build():
-        library.get_project(project_id)
-        info = local_index.info()
-        if not info["available"]:
-            return {"nodes": [], "edges": [], "truncated": False, "indexed": 0, **info}
-        g = local_index.graph(library, project_id)
-        return {**g, "indexed": max(0, len(library.list_materials(project_id)) - library.unindexed_materials(project_id)),
-                **info}
-    return _material_call(build)
-
-
-@app.route("/api/materials/<material_id>/used-in")
-def api_material_used_in(material_id):
-    """"Где используется": {atoms: [{id, type, statement, status, rid}], documents: [{id, title, version}]}."""
-    def used_in():
-        library.get_material(material_id)
-        return library.used_in(material_id)
-    return _material_call(used_in)
 
 
 @app.route("/api/sources/<source_id>/speakers/<path:label>", methods=["PUT"])
@@ -2603,850 +1873,19 @@ def api_transcribe_source(source_id):
     if error:
         return jsonify({"error": error}), 400
     if _transcription_in_progress(source_id):
-        return jsonify({"error": "This source is being transcribed right now. Let it finish, or quit and "
-                                 "reopen the app to stop it; then transcribe again."}), 409
+        return jsonify({"error": "This source is being transcribed right now. Let it finish or "
+                                 "cancel it, then transcribe again."}), 409
     library.update_source(source_id, status="processing", asr_model=opts["model_name"], error=None)
     job_id = _start_transcription(source, os.path.join(library.source_dir(source), source["audio_file"]), opts)
     return jsonify({"job_id": job_id, "source_id": source_id})
 
 
-@app.route("/api/audit")
-def api_audit():
-    return jsonify({"entries": library.audit(request.args.get("entity"), request.args.get("entity_id"),
-                                             min(int(request.args.get("limit", 200)), 1000))})
-
-
-# ── requirement atoms (increment 2) ─────────────────────────────────────────
-_extracting = {}          # source_id → job_id, so a double click doesn't run two extractions
-
-
-def _run_extraction(job_id, source_id, prefs, api_key, note=None):
-    def progress(done, total, message):
-        jobs.set_progress(job_id, int(100 * done / max(total, 1)), message)
-    try:
-        project_id = library.get_source(source_id)["project_id"]
-        result = extract_atoms(library, source_id, prefs, api_key, progress=progress,
-                               skillset=_skillset(project_id), note=note)
-    except SummaryError as e:
-        jobs.fail(job_id, e)
-    except Exception as e:  # unexpected: keep the message, don't crash the worker
-        jobs.fail(job_id, f"Extraction failed: {e}")
-    else:
-        library.audit_event("source", source_id, "extract_atoms", after=result)
-        jobs.finish(job_id, {**result, "source_id": source_id})
-        _index_after(source_id)
-    finally:
-        _extracting.pop(source_id, None)
-
-
-@app.route("/api/sources/<source_id>/atoms/extract", methods=["POST"])
-def api_extract_atoms(source_id):
-    try:
-        source = library.get_source(source_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    if source["status"] != "ready":
-        return jsonify({"error": "This source has no text yet."}), 400
-    running = _extracting.get(source_id)
-    if running and (jobs.get(running) or {}).get("status") == "processing":
-        return jsonify({"job_id": running, "source_id": source_id})
-    prefs, api_key, problem = _ai_prefs(library.get_project(source["project_id"]))
-    if problem:
-        return problem
-    note = (request.get_json(silent=True) or {}).get("note")
-    return jsonify(_start_extraction(source_id, prefs, api_key, note))
-
-
-def _start_extraction(source_id, prefs, api_key, note=None):
-    try:
-        label = library.get_source(source_id)["title"]
-    except StoreError:
-        label = ""
-    job_id = jobs.create("extract", label)
-    _extracting[source_id] = job_id
-    jobs.set_progress(job_id, 0, "Reading the source…")
-    threading.Thread(target=_run_extraction, args=(job_id, source_id, prefs, api_key, note), daemon=True).start()
-    return {"job_id": job_id, "source_id": source_id}
-
-
-def _after_transcription(source_id):
-    """PM-13: when the project wants it and the AI is set up, go straight on to requirement extraction. A project with
-    business analysis off (a meeting recorder, 5.0.4) never starts extraction by itself."""
-    try:
-        source = library.get_source(source_id)
-        project = library.get_project(source["project_id"])
-    except StoreError:
-        return None
-    if not project.get("analysis", True) or not project.get("auto_extract") or source["status"] != "ready" or source_id in _extracting:
-        return None
-    try:                                    # a convenience: it must never fail the transcription itself
-        prefs, api_key, problem = _ai_prefs(project)
-        if problem:
-            return None
-        return _start_extraction(source_id, prefs, api_key)["job_id"]
-    except Exception:
-        return None
-
-
-@app.route("/api/projects/<project_id>/atoms")
-def api_atoms(project_id):
-    try:
-        library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    a = request.args
-    atoms = library.list_atoms(project_id, status=a.get("status"), type=a.get("type"), source_id=a.get("source_id"))
-    if a.get("status") is None:
-        atoms = [x for x in atoms if x["status"] != "merged"]
-    known = library.known_requirement_ids(project_id)
-    for x in atoms:                       # the ID the atom has in documents, if it has been given one
-        x["rid"] = known.get(x["id"], {}).get(ATOM_PREFIX[x["type"]])
-    return jsonify({"atoms": atoms, "stats": library.atom_stats(project_id)})
-
-
-@app.route("/api/atoms/<atom_id>", methods=["PATCH"])
-def api_update_atom(atom_id):
-    data = request.get_json(silent=True) or {}
-    changes = dict(data)            # the store rejects fields that can't be changed
-
-    def update():
-        atom = library.update_atom(atom_id, **changes)
-        return {**atom, "stats": library.atom_stats(atom["project_id"])}
-    return _store_call(update)
-
-
-@app.route("/api/atoms/<atom_id>/answer", methods=["POST"])
-def api_answer_question(atom_id):
-    """The client's answer to a question; for a conflict's question it may settle the conflict (PM-21)."""
-    d = request.get_json(silent=True) or {}
-
-    def answer():
-        atom = library.answer_question(atom_id, d.get("answer"), d.get("source"), d.get("resolution"), d.get("statement"))
-        return {**atom, "stats": library.atom_stats(atom["project_id"])}
-    return _store_call(answer)
-
-
-@app.route("/api/projects/<project_id>/atoms", methods=["POST"])
-def api_add_ba_atom(project_id):
-    """A requirement the BA writes down themselves (PM-16)."""
-    d = request.get_json(silent=True) or {}
-
-    def add():
-        atom = library.add_ba_atom(project_id, d.get("type") or "functional", d.get("statement"), d.get("note"),
-                                   d.get("source_id"), d.get("segment_idx"))
-        _index_after(project_id, is_source=False)
-        return {**atom, "stats": library.atom_stats(project_id)}
-    return _store_call(add)
-
-
-@app.route("/api/projects/<project_id>/atoms/reclassify", methods=["POST"])
-def api_reclassify_atoms(project_id):
-    """Let the AI re-type existing atoms (business / risk / current state were added in 3.3); applied at once,
-    with the previous types returned for undo."""
-    try:
-        project = library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    prefs, api_key, problem = _ai_prefs(project)
-    if problem:
-        return problem
-    job_id = jobs.create("extract", project["name"])
-    jobs.set_progress(job_id, 0, "Reading the source…")
-
-    def run():
-        from core import atoms as atoms_mod
-        try:
-            changes = atoms_mod.reclassify(library, project_id, prefs, api_key, skillset=_skillset(project_id),
-                                           progress=lambda d, t, m: jobs.set_progress(job_id, int(100 * d / max(t, 1)), m))
-            if changes:
-                library.bulk_update_atoms(project_id, [{"id": c["id"], "type": c["to"]} for c in changes])
-            library.audit_event("project", project_id, "reclassify_atoms", after={"changed": len(changes)})
-            jobs.finish(job_id, {"changes": changes, "stats": library.atom_stats(project_id)})
-        except SummaryError as e:
-            jobs.fail(job_id, e)
-        except Exception as e:  # unexpected: keep the message, don't crash the worker
-            jobs.fail(job_id, f"Reclassifying failed: {e}")
-    threading.Thread(target=run, daemon=True).start()
-    return jsonify({"job_id": job_id})
-
-
-@app.route("/api/projects/<project_id>/atoms/bulk", methods=["POST"])
-def api_bulk_atoms(project_id):
-    """Accept / reject / return to review / retype many atoms at once (items = [{id, status?, type?}])."""
-    items = (request.get_json(silent=True) or {}).get("items")
-    return _store_call(lambda: {"changed": library.bulk_update_atoms(project_id, items),
-                                "stats": library.atom_stats(project_id)})
-
-
-@app.route("/api/projects/<project_id>/atoms/delete", methods=["POST"])
-def api_delete_atoms(project_id):
-    ids = (request.get_json(silent=True) or {}).get("ids")
-    return _store_call(lambda: {"deleted": library.delete_atoms(project_id, ids), "stats": library.atom_stats(project_id)})
-
-
-@app.route("/api/projects/<project_id>/atoms/restore", methods=["POST"])
-def api_restore_atoms(project_id):
-    ids = (request.get_json(silent=True) or {}).get("ids")
-    return _store_call(lambda: {"restored": library.restore_atoms(project_id, ids), "stats": library.atom_stats(project_id)})
-
-
-@app.route("/api/atoms/<atom_id>/merge", methods=["POST"])
-def api_merge_atom(atom_id):
-    into = (request.get_json(silent=True) or {}).get("into")
-    return _store_call(lambda: (library.merge_atoms(atom_id, into), library.get_atom(into))[1])
-
-
-@app.route("/api/projects/<project_id>/conflicts")
-def api_conflicts(project_id):
-    return _store_call(lambda: {"conflicts": library.list_conflicts(project_id)})
-
-
-@app.route("/api/conflicts/<conflict_id>/resolve", methods=["POST"])
-def api_resolve_conflict(conflict_id):
-    data = request.get_json(silent=True) or {}
-    return _store_call(library.resolve_conflict, conflict_id, data.get("action"), data.get("statement"))
-
-
-# ── FRD document (increment 3) ──────────────────────────────────────────────
-_building = {}            # document_id → job_id
-
-
-def _visible_issues(document_id, content):
-    """Hide quality findings the BA dismissed; a dismissal lapses once the atom's wording changes."""
-    dismissed = library.dismissed(document_id)
-    if not dismissed:
-        return content
-    current = {}
-    for _num, _key, b in frd.req_blocks(content):
-        aid = b["atom_id"]
-        if aid not in current:
-            try:
-                current[aid] = library.get_atom(aid)["statement"]
-            except StoreError:
-                current[aid] = None
-        b["issues"] = [i for i in b.get("issues") or [] if dismissed.get((aid, i["rule"])) != current[aid]]
-    return content
-
-
-def _doc_summary(doc, project_id, lang):
-    """A document for the tab bar: its type, latest version and whether it is behind the atoms."""
-    skill = frd.document_skill(doc, _skillset(project_id))
-    latest = library.version(doc["id"])
-    stale = frd.staleness(library, project_id, latest) if latest else None
-    placed, context = skills.doc_atom_types(skill.meta)
-    return {**doc, "kind": skill.name, "type": skill.title_in(lang), "short": title_text_short(skill, lang),
-            "version": latest["number"] if latest else None, "stale": bool(stale and stale["stale"]),
-            "status": latest.get("status") if latest else None, "atom_types": placed, "context_types": context,
-            "decomposes": frd.decomposes(doc, skill), "decompose_default": frd.decomposes({}, skill)}
-
-
-def title_text_short(skill, lang):
-    return skills.title_text(skill.meta.get("short"), lang) if skill.meta.get("short") else skill.title_in(lang)
-
-
-@app.route("/api/projects/<project_id>/documents")
-def api_documents(project_id):
-    """The project's documents (BRD, SRS, Vision & Scope, risks, As-Is/To-Be…) and the types one can add."""
-    lang = _lang()
-    try:
-        library.document(project_id)                 # every project has at least its primary document
-        docs = [_doc_summary(d, project_id, lang) for d in library.documents(project_id)]
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    types = [{"name": sk.name, "title": sk.title_in(lang), "short": title_text_short(sk, lang),
-              "description": sk.description_in(lang), "builtin": sk.builtin,
-              "atom_types": skills.doc_atom_types(sk.meta)[0], "decomposes": frd.decomposes({}, sk)}
-             for sk in skills.all_skills() if sk.stage == "frd" and not sk.error]
-    return jsonify({"documents": docs, "types": types,
-                    "requirements_document": frd.requirements_document(library, project_id)["id"]})
-
-
-@app.route("/api/projects/<project_id>/documents", methods=["POST"])
-def api_create_document(project_id):
-    d = request.get_json(silent=True) or {}
-    lang = _lang()
-
-    def create():
-        project = library.get_project(project_id)
-        skill = skills.get(d.get("kind") or "")
-        if skill.stage != "frd" or skill.error:
-            raise StoreError("choose a document type")
-        title = (d.get("title") or "").strip() or f"{title_text_short(skill, lang)} — {project['name']}"
-        return _doc_summary(library.create_document(project_id, skill.name, title), project_id, lang)
-    try:
-        return _store_call(create)
-    except skills.SkillError as e:
-        return jsonify({"error": str(e)}), 400
-
-
-@app.route("/api/documents/<document_id>", methods=["DELETE"])
-def api_delete_document(document_id):
-    try:
-        doc = library.get_document(document_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    try:
-        library.delete_document(document_id)          # any document, as long as one stays
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 400
-    return jsonify({"ok": True, "documents": [d["id"] for d in library.documents(doc["project_id"])]})
-
-
-@app.route("/api/projects/<project_id>/document")
-def api_document(project_id):
-    try:
-        doc = library.get_document(request.args["document"]) if request.args.get("document") else library.document(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    version = library.version(doc["id"], request.args.get("version"))
-    stats = library.atom_stats(project_id)
-    if version:
-        version["content"] = _visible_issues(doc["id"], version["content"])
-        latest = library.versions(doc["id"])[0]["number"]
-        stale = frd.staleness(library, project_id, library.version(doc["id"]) if version["number"] != latest else version)
-        version.pop("snapshot", None)
-    else:
-        stale = None
-    job = _building.get(doc["id"])
-    doc = _doc_summary(doc, project_id, _lang())
-    relevant = sum(1 for a in library.list_atoms(project_id, status="accepted") if a["type"] in doc["atom_types"])
-    return jsonify({"document": doc, "versions": library.versions(doc["id"]), "version": version, "stale": stale,
-                    "relevant": relevant,
-                    "free_blocks": library.free_blocks(doc["id"]), "stats": stats,
-                    "building": job if job and (jobs.get(job) or {}).get("status") == "processing" else None})
-
-
-def _run_build(job_id, project_id, prefs, api_key, mode, note=None, document_id=None):
-    try:
-        result = frd.build(library, project_id, prefs, api_key, mode=mode, note=note, document_id=document_id,
-                           progress=lambda pct, msg: jobs.set_progress(job_id, pct, msg), skillset=_skillset(project_id))
-    except (frd.BuildError, SummaryError) as e:
-        jobs.fail(job_id, e)
-    except Exception as e:  # unexpected: keep the message, don't crash the worker
-        jobs.fail(job_id, f"Building the document failed: {e}")
-    else:
-        jobs.finish(job_id, result)
-    finally:
-        _building.pop(document_id or library.document(project_id)["id"], None)
-
-
-@app.route("/api/projects/<project_id>/document/build", methods=["POST"])
-def api_build_document(project_id):
-    try:
-        project = library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    body = request.get_json(silent=True) or {}
-    mode, note = body.get("mode", "changed"), body.get("note")
-    if mode not in ("changed", "full"):
-        return jsonify({"error": "mode must be changed or full"}), 400
-    if not library.atom_stats(project_id)["accepted"]:
-        return jsonify({"error": "There are no accepted atoms yet. Review the atoms first."}), 400
-    try:
-        doc = library.get_document(body["document_id"]) if body.get("document_id") else library.document(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    running = _building.get(doc["id"])
-    if running and (jobs.get(running) or {}).get("status") == "processing":
-        return jsonify({"job_id": running})
-    prefs, api_key, problem = _ai_prefs(project)
-    if problem:
-        return problem
-    job_id = jobs.create("document", doc["title"])
-    _building[doc["id"]] = job_id
-    jobs.set_progress(job_id, 0, "Writing the document…")
-    threading.Thread(target=_run_build, args=(job_id, project_id, prefs, api_key, mode, note, doc["id"]),
-                     daemon=True).start()
-    return jsonify({"job_id": job_id})
-
-
-@app.route("/api/documents/<document_id>", methods=["PATCH"])
-def api_update_document(document_id):
-    return _store_call(library.update_document, document_id, **(request.get_json(silent=True) or {}))
-
-
-@app.route("/api/documents/<document_id>/diff")
-def api_document_diff(document_id):
-    try:
-        new = library.version(document_id, request.args.get("to"))
-        old = library.version(document_id, request.args.get("from") or (new["number"] - 1 if new else None))
-    except (StoreError, ValueError) as e:
-        return jsonify({"error": str(e)}), 400
-    if not new or not old or old["number"] == new["number"]:
-        return jsonify({"error": "there is no earlier version to compare with"}), 400
-    return jsonify({"from": old["number"], "to": new["number"], "changes": frd.diff(old, new)})
-
-
-@app.route("/api/documents/<document_id>/versions/<int:number>/status", methods=["POST"])
-def api_version_status(document_id, number):
-    """Sign-off: draft / review / approved (PM-34)."""
-    status = (request.get_json(silent=True) or {}).get("status")
-    return _store_call(lambda: (library.set_version_status(document_id, number, status),
-                                {"versions": library.versions(document_id), "baseline": library.baseline(document_id)})[1])
-
-
-@app.route("/api/documents/<document_id>/changes")
-def api_document_changes(document_id):
-    """Change requests: everything that differs from the approved baseline, and what it touches downstream."""
-    try:
-        doc = library.get_document(document_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    base_n = library.baseline(document_id)
-    latest = library.version(document_id)
-    if not base_n or not latest or latest["number"] == base_n:
-        return jsonify({"baseline": base_n, "changes": []})
-    changes = frd.diff(library.version(document_id, base_n), latest)
-    by_ref = {}
-    for item in library.backlog(doc["project_id"]):
-        for r in item.get("refs") or []:
-            by_ref.setdefault(r["id"], []).append({"title": item["title"], "key": item.get("jira_key"),
-                                                   "url": item.get("jira_url")})
-    for c in changes:
-        c["impact"] = by_ref.get(c["id"], [])
-    return jsonify({"baseline": base_n, "to": latest["number"], "changes": changes})
-
-
-@app.route("/api/documents/<document_id>/export.md")
-def api_export_markdown(document_id):
-    try:
-        doc = library.get_document(document_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    version = library.version(document_id, request.args.get("version"))
-    if not version:
-        return jsonify({"error": "build the document first"}), 400
-    lang = version["content"].get("language", "ru")
-    text = exports.markdown(doc, version, library.free_blocks(document_id), lang)
-    library.audit_event("document", document_id, "export", after={"version": version["number"], "format": "md"})
-    name = "".join(ch for ch in doc["title"] if ch not in '\\/:*?"<>|').strip() or "FRD"
-    return send_file(io.BytesIO(text.encode("utf-8")), as_attachment=True, download_name=f"{name} v{version['number']}.md",
-                     mimetype="text/markdown; charset=utf-8")
-
-
-@app.route("/api/projects/<project_id>/traceability.xlsx")
-def api_traceability(project_id):
-    """Quote → atom → FR → story → Jira, one row per piece of evidence (PM-28)."""
-    try:
-        project = library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    lang = request.args.get("lang") or "ru"
-    rows, version = exports.traceability_rows(library, project_id, lang)
-    if version is None:
-        return jsonify({"error": "build the document first"}), 400
-    name = "".join(ch for ch in project["name"] if ch not in '\\/:*?"<>|').strip() or "project"
-    return send_file(io.BytesIO(exports.xlsx(rows)), as_attachment=True,
-                     download_name=f"{name} — traceability v{version['number']}.xlsx",
-                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
-
-@app.route("/api/documents/<document_id>/review", methods=["POST"])
-def api_import_review(document_id):
-    """A reviewed .docx comes back: each comment becomes a line of a new source, tagged with its FR id (bet 4.4)."""
-    try:
-        doc = library.get_document(document_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    upload = request.files.get("file")
-    if not upload:
-        return jsonify({"error": "attach the reviewed .docx"}), 400
-    found = exports.docx_comments(upload.read())
-    if not found:
-        return jsonify({"error": "No review comments found in this file."}), 400
-    title = f"{os.path.splitext(upload.filename or 'review')[0]} — замечания"
-    source = library.create_source(doc["project_id"], "document", title, original_filename=upload.filename)
-    segments = [{"speaker": author or None, "text": (f"[{req}] " if req else "") + text +
-                 (f" (к тексту: «{anchor}»)" if anchor else "")} for req, author, text, anchor in found]
-    library.save_transcript(source["id"], {"segments": segments, "text": "\n".join(s["text"] for s in segments)})
-    return jsonify({"source_id": source["id"], "comments": len(found),
-                    "linked": sum(1 for req, *_ in found if req)})
-
-
-@app.route("/api/documents/<document_id>/export.docx")
-def api_export_docx(document_id):
-    try:
-        doc = library.get_document(document_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    version = library.version(document_id, request.args.get("version"))
-    if not version:
-        return jsonify({"error": "build the document first"}), 400
-    name = request.args.get("template") or doc["template"]
-    try:
-        skill = skills.get(library.LEGACY_TEMPLATES.get(name, name))
-        if skill.stage != "export" or skill.error:
-            raise skills.SkillError(f"'{name}' is not a working export skill")
-        template = skills.template_bytes(skill)
-    except (skills.SkillError, OSError) as e:
-        return jsonify({"error": str(e)}), 400
-    try:
-        from core import docx_export          # loaded on demand: the rest of the app works without it
-    except ImportError:
-        return jsonify({"error": "Word export is still being installed: restart the app to let setup finish."}), 503
-    project = library.get_project(doc["project_id"])
-    data = docx_export.render(doc, version, library.free_blocks(document_id), template=template,
-                              numbering=skill.meta.get("numbering", "dot"), project_name=project["name"])
-    library.audit_event("document", document_id, "export", after={"version": version["number"], "template": skill.name})
-    name = "".join(ch for ch in doc["title"] if ch not in '\\/:*?"<>|').strip() or "FRD"
-    return send_file(io.BytesIO(data), as_attachment=True, download_name=f"{name} v{version['number']}.docx",
-                     mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-
-
-@app.route("/api/documents/<document_id>/free-blocks", methods=["POST"])
-def api_add_free_block(document_id):
-    data = request.get_json(silent=True) or {}
-    return _store_call(lambda: {"id": library.add_free_block(document_id, data.get("section"), data.get("text")),
-                                "free_blocks": library.free_blocks(document_id)})
-
-
-@app.route("/api/free-blocks/<block_id>", methods=["PATCH"])
-def api_update_free_block(block_id):
-    return _store_call(lambda: (library.update_free_block(block_id, (request.get_json(silent=True) or {}).get("text")),
-                                {"ok": True})[1])
-
-
-@app.route("/api/free-blocks/<block_id>", methods=["DELETE"])
-def api_delete_free_block(block_id):
-    return _store_call(lambda: (library.delete_free_block(block_id), {"ok": True})[1])
-
-
-@app.route("/api/free-blocks/<block_id>/restore", methods=["POST"])
-def api_restore_free_block(block_id):
-    return _store_call(lambda: (library.delete_free_block(block_id, restore=True), {"ok": True})[1])
-
-
-def _run_fix(job_id, project_id, atom_id, rule, message, prefs, api_key):
-    try:
-        jobs.finish(job_id, frd.suggest_fix(library, project_id, atom_id, rule, message, prefs, api_key,
-                                            skillset=_skillset(project_id)))
-    except (SummaryError, StoreError) as e:
-        jobs.fail(job_id, e)
-    except Exception as e:
-        jobs.fail(job_id, f"Could not suggest a fix: {e}")
-
-
-@app.route("/api/documents/<document_id>/fix", methods=["POST"])
-def api_fix(document_id):
-    data = request.get_json(silent=True) or {}
-    try:
-        doc = library.get_document(document_id)
-        library.get_atom(data.get("atom_id"))
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    prefs, api_key, problem = _ai_prefs(library.get_project(doc["project_id"]))
-    if problem:
-        return problem
-    job_id = jobs.create("document", doc["title"])
-    threading.Thread(target=_run_fix, args=(job_id, doc["project_id"], data["atom_id"], data.get("rule", ""),
-                                            data.get("message", ""), prefs, api_key), daemon=True).start()
-    return jsonify({"job_id": job_id})
-
-
-@app.route("/api/documents/<document_id>/dismiss", methods=["POST"])
-def api_dismiss(document_id):
-    data = request.get_json(silent=True) or {}
-    return _store_call(lambda: (library.dismiss_finding(document_id, data.get("atom_id"), data.get("rule")), {"ok": True})[1])
-
-
-# ── backlog (increment 4): epics, stories, criteria, INVEST ──────────────────
-_backlog_jobs = {}        # project_id → job_id
-
-
-def _backlog_payload(project_id):
-    items = library.backlog(project_id)
-    count = lambda kind: sum(1 for i in items if i["kind"] == kind)  # noqa: E731
-    job = _backlog_jobs.get(project_id)
-    lang = _lang()
-    skillset = _skillset(project_id)
-    srcs = [{"id": d["id"], "title": d["title"], "short": title_text_short(frd.document_skill(d, skillset), lang),
-             "version": v["number"]} for d, v in frd.decompose_documents(library, project_id)]
-    return {"items": items, **backlog.stale(library, project_id), "sources": srcs,
-            "counts": {k: count(k) for k in ("epic", "story", "subtask", "nfr")},
-            "included": sum(1 for i in items if i["included"]),
-            "running": job if job and (jobs.get(job) or {}).get("status") == "processing" else None}
-
-
-@app.route("/api/projects/<project_id>/backlog")
-def api_backlog(project_id):
-    try:
-        library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    return jsonify(_backlog_payload(project_id))
-
-
-def _run_backlog(job_id, fn, project_id, prefs, api_key):
-    try:
-        result = fn(library, project_id, prefs, api_key,
-                    progress=lambda pct, msg: jobs.set_progress(job_id, pct, msg), skillset=_skillset(project_id))
-    except (backlog.BacklogError, SummaryError, StoreError) as e:
-        jobs.fail(job_id, e)
-    except Exception as e:  # unexpected: keep the message, don't crash the worker
-        jobs.fail(job_id, f"The backlog step failed: {e}")
-    else:
-        jobs.finish(job_id, result)
-    finally:
-        _backlog_jobs.pop(project_id, None)
-
-
-def _start_backlog_job(project_id, fn, message):
-    try:
-        project = library.get_project(project_id)
-    except StoreError as e:
-        return jsonify({"error": str(e)}), 404
-    running = _backlog_jobs.get(project_id)
-    if running and (jobs.get(running) or {}).get("status") == "processing":
-        return jsonify({"job_id": running})
-    prefs, api_key, problem = _ai_prefs(project)
-    if problem:
-        return problem
-    job_id = jobs.create("backlog", project["name"])
-    _backlog_jobs[project_id] = job_id
-    jobs.set_progress(job_id, 0, message)
-    threading.Thread(target=_run_backlog, args=(job_id, fn, project_id, prefs, api_key), daemon=True).start()
-    return jsonify({"job_id": job_id})
-
-
-@app.route("/api/projects/<project_id>/backlog/build", methods=["POST"])
-def api_backlog_build(project_id):
-    doc = library.document(project_id)
-    if library.version(doc["id"]) is None:
-        return jsonify({"error": "Build the document first: the backlog is made from its requirements."}), 400
-    note = (request.get_json(silent=True) or {}).get("note")
-    return _start_backlog_job(project_id, functools.partial(backlog.build, note=note), "Writing stories…")
-
-
-@app.route("/api/projects/<project_id>/backlog/invest", methods=["POST"])
-def api_backlog_invest(project_id):
-    if not any(i["kind"] == "story" for i in library.backlog(project_id)):
-        return jsonify({"error": "There are no stories to check yet."}), 400
-    return _start_backlog_job(project_id, backlog.invest, "Checking stories…")
-
-
-@app.route("/api/projects/<project_id>/backlog", methods=["POST"])
-def api_backlog_add(project_id):
-    data = request.get_json(silent=True) or {}
-    item = {k: data[k] for k in ("kind", "title", "body", "goal", "acceptance") if k in data}
-    item.setdefault("kind", "story")
-    if not str(item.get("title") or "").strip():
-        return jsonify({"error": "the title must not be empty"}), 400
-    return _store_call(library.add_backlog_item, project_id, item, data.get("parent_id"), data.get("after_id"))
-
-
-@app.route("/api/backlog/<item_id>", methods=["PATCH"])
-def api_backlog_update(item_id):
-    return _store_call(library.update_backlog_item, item_id, **(request.get_json(silent=True) or {}))
-
-
-@app.route("/api/backlog/<item_id>", methods=["DELETE"])
-def api_backlog_delete(item_id):
-    return _store_call(lambda: {"ids": library.delete_backlog_item(item_id)})
-
-
-@app.route("/api/backlog/<item_id>/restore", methods=["POST"])
-def api_backlog_restore(item_id):
-    return _store_call(lambda: {"ids": library.delete_backlog_item(item_id, restore=True)})
-
-
-@app.route("/api/projects/<project_id>/backlog/include", methods=["POST"])
-def api_backlog_include(project_id):
-    data = request.get_json(silent=True) or {}
-    return _store_call(lambda: {"ids": library.set_backlog_included(project_id, data.get("ids") or [],
-                                                                    bool(data.get("included"))),
-                                **_backlog_payload(project_id)})
-
-
-@app.route("/api/backlog/<item_id>/move", methods=["POST"])
-def api_backlog_move(item_id):
-    """Reorder among siblings: direction up / down."""
-    direction = (request.get_json(silent=True) or {}).get("direction")
-    try:
-        item = library.get_backlog_item(item_id)
-        siblings = [i for i in library.backlog(item["project_id"]) if i["parent_id"] == item["parent_id"]]
-        idx = next(n for n, i in enumerate(siblings) if i["id"] == item_id)
-        j = idx - 1 if direction == "up" else idx + 1
-        if 0 <= j < len(siblings):
-            a, b = siblings[idx], siblings[j]
-            library.update_backlog_item(a["id"], pin=False, position=b["position"])
-            library.update_backlog_item(b["id"], pin=False, position=a["position"])
-    except (StoreError, StopIteration) as e:
-        return jsonify({"error": str(e) or "not found"}), 404
-    return jsonify(_backlog_payload(item["project_id"]))
-
-
-@app.route("/api/backlog/<item_id>/move-into/<story_id>", methods=["POST"])
-def api_backlog_move_into(item_id, story_id):
-    try:
-        return jsonify(backlog.move_nfr_into(library, item_id, story_id))
-    except (backlog.BacklogError, StoreError) as e:
-        return jsonify({"error": str(e)}), 400
-
-
-# ── Jira through the Atlassian Remote MCP (increment 4b, FR-JIRA-*, D-05/D-08) ──
-jira_auth = AtlassianAuth()
-_jira_jobs = {}
-
-
-def _jira_session():
-    return McpSession(MCP_URL, jira_auth.access_token)
-
-
-def _jira_call(fn):
-    """Run a Jira read; turn sign-in and MCP problems into clear JSON errors."""
-    try:
-        return jsonify(fn())
-    except AuthRequired as e:
-        return jsonify({"error": str(e), "needs_connect": True}), 401
-    except (AuthError, McpError, jira.JiraError, StoreError) as e:
-        return jsonify({"error": str(e)}), 400
-
-
-@app.route("/api/jira/status")
-def api_jira_status():
-    try:
-        return jsonify({"connected": jira_auth.connected()})
-    except Exception as e:                                  # e.g. no credential store available
-        return jsonify({"connected": False, "error": str(e)})
-
-
-@app.route("/api/jira/connect", methods=["POST"])
-def api_jira_connect():
-    """Start the sign-in. By default it opens in a private browser window, so Atlassian asks which account
-    to use instead of silently reusing the one the normal browser is logged into."""
-    from core.private_browser import open_private
-    redirect_uri = request.host_url.rstrip("/") + "/api/jira/callback"
-    private = (request.get_json(silent=True) or {}).get("private", True)
-
-    def start():
-        url = jira_auth.start(redirect_uri)
-        opened = open_private(url) if private else None
-        return {"url": url, "opened_private": opened}
-    return _jira_call(start)
-
-
-@app.route("/api/jira/callback")
-def api_jira_callback():
-    """Atlassian sends the browser back here after sign-in."""
-    if request.args.get("error"):
-        ok, text = False, request.args.get("error_description") or request.args.get("error")
-    else:
-        try:
-            jira_auth.finish(request.args.get("state"), request.args.get("code"))
-            library.audit_event("jira", "account", "connect")
-            ok, text = True, "Jira подключена. Вернитесь в Dictum — это окно можно закрыть."
-        except AuthError as e:
-            ok, text = False, str(e)
-    colour = "#3A6A4B" if ok else "#9E3626"
-    safe = text.replace("&", "&amp;").replace("<", "&lt;")
-    return (f"<!doctype html><meta charset=utf-8><title>Dictum</title>"
-            f"<body style='font:16px -apple-system,Segoe UI,sans-serif;display:grid;place-items:center;height:90vh;"
-            f"background:#EDEFEC'><p style='max-width:520px;color:{colour}'>{safe}</p></body>")
-
-
-@app.route("/api/jira/disconnect", methods=["POST"])
-def api_jira_disconnect():
-    jira_auth.disconnect()
-    library.audit_event("jira", "account", "disconnect")
-    return jsonify({"connected": False})
-
-
-@app.route("/api/jira/sites")
-def api_jira_sites():
-    return _jira_call(lambda: {"sites": jira.sites(_jira_session())})
-
-
-@app.route("/api/jira/projects")
-def api_jira_projects():
-    cloud_id = request.args.get("cloud_id")
-    if not cloud_id:
-        return jsonify({"error": "choose a Jira site"}), 400
-
-    def load():
-        found = jira.projects(_jira_session(), cloud_id, request.args.get("q"))
-        for p in found:
-            p["suggested_types"] = jira.suggest_types(p["issue_types"])
-        return {"projects": found}
-    return _jira_call(load)
-
-
-@app.route("/api/projects/<project_id>/jira/target", methods=["GET"])
-def api_jira_target(project_id):
-    return _store_call(lambda: {"target": library.jira_target(project_id)})
-
-
-@app.route("/api/projects/<project_id>/jira/target", methods=["PUT"])
-def api_jira_set_target(project_id):
-    d = request.get_json(silent=True) or {}
-    return _store_call(lambda: {"target": library.set_jira_target(
-        project_id, d.get("cloud_id"), d.get("site_url"), d.get("project_key"), d.get("project_name"), d.get("types"))})
-
-
-def _run_jira(job_id, project_id, kind, item_ids):
-    try:
-        session = _jira_session()
-        if kind == "preview":
-            jobs.set_progress(job_id, 20, "Reading Jira…")
-            result = jira.plan(library, project_id, session)
-        else:
-            result = jira.push(library, project_id, session, item_ids,
-                               progress=lambda pct, msg: jobs.set_progress(job_id, pct, msg))
-            library.audit_event("jira", project_id, "push", after={"done": len(result["done"]),
-                                                                   "failed": len(result["failed"])})
-    except AuthRequired as e:
-        jobs.fail(job_id, f"{e} (Выгрузка → Подключить Jira)")
-    except (AuthError, McpError, jira.JiraError, StoreError) as e:
-        jobs.fail(job_id, e)
-    except Exception as e:
-        jobs.fail(job_id, f"Jira step failed: {e}")
-    else:
-        jobs.finish(job_id, result)
-    finally:
-        _jira_jobs.pop(project_id, None)
-
-
-def _start_jira(project_id, kind, item_ids=None):
-    running = _jira_jobs.get(project_id)
-    if running and (jobs.get(running) or {}).get("status") == "processing":
-        return jsonify({"error": "A Jira step is already running for this project."}), 409
-    job_id = jobs.create("jira", kind)
-    _jira_jobs[project_id] = job_id
-    jobs.set_progress(job_id, 0, "Connecting to Jira…")
-    threading.Thread(target=_run_jira, args=(job_id, project_id, kind, item_ids), daemon=True).start()
-    return jsonify({"job_id": job_id})
-
-
-@app.route("/api/projects/<project_id>/jira/preview", methods=["POST"])
-def api_jira_preview(project_id):
-    """Dry run: read-only calls only, nothing is written to Jira (BR-11)."""
-    if not library.jira_target(project_id):
-        return jsonify({"error": "Choose the Jira site and project first."}), 400
-    return _start_jira(project_id, "preview")
-
-
-@app.route("/api/projects/<project_id>/jira/push", methods=["POST"])
-def api_jira_push(project_id):
-    """Write to Jira. The request must name the target project key, so a push never lands somewhere unexpected."""
-    d = request.get_json(silent=True) or {}
-    target = library.jira_target(project_id)
-    if not target:
-        return jsonify({"error": "Choose the Jira site and project first."}), 400
-    if d.get("confirm_project_key") != target["project_key"]:
-        return jsonify({"error": f"Confirm the target project ({target['project_key']}) to push."}), 400
-    if not d.get("item_ids"):
-        return jsonify({"error": "Отметь хотя бы одну строку."}), 400
-    return _start_jira(project_id, "push", d["item_ids"])
-
-
 # ── skills (FR-SET-04): editable, shareable instructions per AI stage ─────────
-def _contracts():
-    """What the app adds to each stage's skill, shown read-only in the editor."""
-    from core import atoms as atoms_mod
-    return {"extract": atoms_mod.EXTRACT_CONTRACT, "dedup": atoms_mod.DEDUP_CONTRACT,
-            "frd": frd.FULL_CONTRACT.replace("{extra}", "").replace("{rules}", "(from the quality skill)"),
-            "quality": "The rules are applied while the FRD is written; vague words are also checked by the app.",
-            "fix": frd.FIX_CONTRACT, "summary": "", "global": "", "export": "",
-            "ask": ask_mod.CONTRACT + "\n\nShort mode (the question card in a live call):\n" + ask_mod.SHORT_CONTRACT}
+
+
+# What the app adds to each stage's skill, shown read-only in the editor.
+SKILL_CONTRACTS = {"whisper": whisper_mod.CONTRACT,
+                   **{stage: meeting_notes.FULL_CONTRACT for stage in meeting_notes.STAGE.values()}}
 
 
 def _skill_call(fn, *args, **kwargs):
@@ -3467,12 +1906,8 @@ def _lang():
 
 def _skill_payload(skill):
     body = skill.full(_lang())
-    body["contract"] = _contracts().get(skill.stage, "")
+    body["contract"] = SKILL_CONTRACTS.get(skill.stage, "")
     body["history"] = [] if skill.builtin or skill.error else skills.history(skill.name)
-    if skill.stage == "export":
-        from core.docx_export import PLACEHOLDER_HELP
-        body["placeholders"] = [{"code": c, "label": lbl} for c, lbl in PLACEHOLDER_HELP]
-        body["has_template_file"] = not skill.builtin and os.path.isfile(os.path.join(skill.path, "template.docx"))
     return body
 
 
@@ -3548,48 +1983,22 @@ def api_skill_import():
     return result
 
 
-@app.route("/api/skills/<name>/template.docx")
-def api_skill_template(name):
-    try:
-        skill = skills.get(name)
-        if skill.stage != "export":
-            raise skills.SkillError("only export skills have a Word template")
-        data = skills.template_bytes(skill)
-    except skills.SkillError as e:
-        return jsonify({"error": str(e)}), 404
-    return send_file(io.BytesIO(data), as_attachment=True, download_name=f"{name}.docx",
-                     mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-
-
-@app.route("/api/skills/<name>/template", methods=["POST"])
-def api_skill_upload_template(name):
-    f = request.files.get("file")
-    if f is None:
-        return jsonify({"error": "choose a .docx file"}), 400
-    return _skill_call(skills.set_template, name, f.read(skills.MAX_IMPORT_BYTES + 1))
-
-
 @app.route("/api/skills/<name>/open", methods=["POST"])
 def api_skill_open(name):
-    """Open the skill's Word template in Word (or its folder), for editing on this computer."""
-    what = (request.get_json(silent=True) or {}).get("what", "folder")
+    """Open your own skill's folder, for editing it outside the app."""
     try:
         skill = skills.get(name)
         if skill.builtin:
             raise skills.SkillError("built-in skills can't be changed: make a copy first")
-        path = skill.path
-        if what == "template":
-            path = skills.template_path(name)
-            skills._snapshot(skill, "docx")          # keep the version before editing in Word
     except skills.SkillError as e:
         return jsonify({"error": str(e)}), 400
     if sys.platform == "darwin":
-        subprocess.Popen(["open", path])
+        subprocess.Popen(["open", skill.path])
     elif sys.platform == "win32":
-        os.startfile(path)  # noqa: S606 — opening the user's own file with its default app
+        os.startfile(skill.path)  # noqa: S606 — opening the user's own folder
     else:
-        subprocess.Popen(["xdg-open", path])
-    return jsonify({"ok": True, "path": path})
+        subprocess.Popen(["xdg-open", skill.path])
+    return jsonify({"ok": True, "path": skill.path})
 
 
 @app.route("/api/skills/active", methods=["PUT"])
@@ -3612,85 +2021,6 @@ def api_skill_active():
     except (skills.SkillError, StoreError) as e:
         return jsonify({"error": str(e)}), 400
     return api_skills()
-
-
-def _draft_skill(data):
-    """A skill as it is being edited (not saved yet), for "try it"."""
-    base = skills.get(data["name"])
-    meta = {**base.meta, **(data.get("meta") or {})}
-    for key in ("title", "description"):
-        if data.get(key) is not None:
-            meta[key] = data[key]
-    instructions = data.get("instructions", base.instructions)
-    skills.validate(meta, instructions, base.path)
-    return skills.Skill(base.name, str(meta["title"]), str(meta.get("description") or ""), base.stage,
-                        instructions, meta, base.builtin, base.path)
-
-
-def _run_try(job_id, stage, skill, project_id, source_id, prefs, api_key):
-    from core import atoms as atoms_mod
-    try:
-        skillset = {**_skillset(project_id), stage: skill}
-        report = lambda pct, msg: jobs.set_progress(job_id, pct, msg)  # noqa: E731
-        if stage in ("summary", "global"):
-            source = library.get_source(source_id)
-            text = summarize(library.transcript_text(source_id), prefs, api_key,
-                             on_delta=lambda piece: jobs.append_partial(job_id, piece), title=source["title"],
-                             skillset=skillset, language_rule=language_rule(library.get_project(project_id)))
-            jobs.finish(job_id, {"kind": "markdown", "text": text})
-        elif stage == "extract":
-            found, dropped, _, skipped = atoms_mod.extract_candidates(
-                library, source_id, prefs, api_key, skillset,
-                progress=lambda d, t, m: report(int(100 * d / max(t, 1)), m))
-            # PM-33: show the effect, not just the output: what this draft adds or loses vs. the atoms now in place.
-            norm = atoms_mod.normalize
-            current = [a for a in library.list_atoms(library.get_source(source_id)["project_id"], source_id=source_id)
-                       if a["status"] != "rejected"]
-            have = {norm(a["statement"]) for a in current}
-            got = {norm(a["statement"]) for a in found}
-            compare = {"new": [a["statement"] for a in found if norm(a["statement"]) not in have],
-                       "missing": [a["statement"] for a in current if norm(a["statement"]) not in got],
-                       "same": len(have & got), "current": len(current)}
-            jobs.finish(job_id, {"kind": "atoms", "atoms": found, "dropped": dropped, "skipped": skipped,
-                                 "compare": compare})
-        elif stage in ("frd", "quality"):
-            out = frd.build(library, project_id, prefs, api_key, mode="full", progress=report,
-                            skillset=skillset, save=False)
-            jobs.finish(job_id, {"kind": "document", "content": out["content"]})
-        else:
-            raise skills.SkillError("this stage can't be tried here")
-    except (skills.SkillError, SummaryError, frd.BuildError, StoreError) as e:
-        jobs.fail(job_id, e)
-    except Exception as e:
-        jobs.fail(job_id, f"The try failed: {e}")
-
-
-@app.route("/api/skills/try", methods=["POST"])
-def api_skill_try():
-    """Run a stage with a draft skill on a real source or the current project, without saving anything."""
-    data = request.get_json(silent=True) or {}
-    try:
-        skill = _draft_skill(data)
-    except (skills.SkillError, KeyError) as e:
-        return jsonify({"error": str(e)}), 400
-    project_id = data.get("project_id") or library.current_project()["id"]
-    source_id = data.get("source_id")
-    if skill.stage in ("summary", "global", "extract"):
-        try:
-            source = library.get_source(source_id or "")
-        except StoreError:
-            return jsonify({"error": "choose a source to try this skill on"}), 400
-        if source["status"] != "ready":
-            return jsonify({"error": "This source has no text yet."}), 400
-        project_id = source["project_id"]
-    prefs, api_key, problem = _ai_prefs(library.get_project(project_id))
-    if problem:
-        return problem
-    job_id = jobs.create("skill", skill.name)
-    jobs.set_progress(job_id, 0, "Trying the skill…")
-    threading.Thread(target=_run_try, args=(job_id, skill.stage, skill, project_id, source_id, prefs, api_key),
-                     daemon=True).start()
-    return jsonify({"job_id": job_id})
 
 
 if __name__ == "__main__":

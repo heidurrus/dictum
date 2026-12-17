@@ -1,64 +1,75 @@
-"""Long recordings: pyannote gets a waveform, never a path (torchaudio 2.9+ has no decoder without torchcodec)."""
+"""Long recordings: batches, the Apple GPU giving up, and joining the voice detector's pieces with their texts. Torch and
+the model are stand-ins here."""
+import contextlib
 import sys
 import types
+
+import pytest
 
 from core import longform
 
 
-class _Seg:
-    def __init__(self, start, end):
-        self.start, self.end = start, end
+class FakeModel:
+    """Answers with the length of each piece; `broken` makes the named device fail the way MPS does."""
+
+    def __init__(self, device="cpu", broken=()):
+        self._device = types.SimpleNamespace(type=device)
+        self.broken, self.batches = broken, []
+
+    def to(self, device):
+        self._device = types.SimpleNamespace(type=device)
 
 
-class _Timeline:
-    def __init__(self, segs):
-        self._segs = segs
+@pytest.fixture()
+def engine(monkeypatch):
+    monkeypatch.setattr(sys.modules["torch"], "inference_mode", contextlib.nullcontext, raising=False)
+    monkeypatch.setattr(longform, "gpu_failed", False)
+    released = []
+    monkeypatch.setattr(longform, "release_device_memory", lambda device: released.append(getattr(device, "type", device)))
 
-    def get_timeline(self):
-        return self
-
-    def support(self):
-        return self._segs
-
-
-def test_chunking_follows_the_speech_packages_rules():
-    sr = 100
-    audio = list(range(100 * sr))                                    # 100 s of "audio"
-    speech = _Timeline([_Seg(0, 10), _Seg(10.5, 20), _Seg(21, 24), _Seg(30, 70), _Seg(90, 90.1)])
-    segments, bounds = longform.segment_waveform(audio, speech, sr)
-    assert bounds[0] == (0, 20)                                      # 0–10 and 10.5–20 joined: 20 s > min 15
-    assert bounds[1] == (21, 24)
-    assert bounds[2:] == [(30.0, 50.0), (50.0, 70.0)], "a 40-s stretch is split in two"
-    assert len(segments) == 4 and len(segments[0]) == 20 * sr
-    assert all(b[1] - b[0] > 0.2 for b in bounds), "a 0.1-s blip is dropped"
+    def run(model, chunks):
+        if model._device.type in model.broken:
+            raise NotImplementedError("The operator is not implemented for the MPS device")
+        model.batches.append(len(chunks))
+        return [f"{len(c)}" for c in chunks]
+    monkeypatch.setattr(longform, "_run_batch", run)
+    return released
 
 
-def test_pipeline_receives_the_waveform_not_the_path(monkeypatch):
+def test_texts_come_back_in_the_order_of_the_pieces(engine):
+    model, seen = FakeModel(), []
+    out = longform.transcribe_chunks(model, [[0] * n for n in (5, 50, 20)], batch_size=2, progress=lambda d, n: seen.append((d, n)))
+    assert out == ["5", "50", "20"] and model.batches == [2, 1] and seen == [(2, 3), (3, 3)]
+
+
+def test_the_apple_gpu_giving_up_moves_the_work_to_the_cpu(engine):
+    model = FakeModel("mps", broken=("mps",))
+    assert longform.transcribe_chunks(model, [[0] * 3, [0] * 4], batch_size=1) == ["3", "4"]
+    assert model._device.type == "cpu" and longform.gpu_failed is True and "mps" in engine
+
+
+def test_a_failure_on_the_cpu_is_a_failure(engine):
+    with pytest.raises(NotImplementedError):
+        longform.transcribe_chunks(FakeModel("cpu", broken=("cpu",)), [[0] * 3])
+    assert longform.gpu_failed is False
+
+
+def test_a_file_becomes_timed_lines_without_the_empty_ones(engine, monkeypatch):
     seen = {}
 
-    class Pipeline:
-        def __call__(self, file):
-            seen["file"] = file
-            return _Timeline([_Seg(0, 1)])
-    class Wave(list):                                               # what the speech package's load_audio returns, minus torch
-        def unsqueeze(self, dim): return self
-        def float(self): return self
-        def cpu(self): return self
-        shape = (1, 16000)
-    fake = types.SimpleNamespace(load_audio=lambda path: Wave(range(16000)), get_pipeline=lambda device: Pipeline())
-    monkeypatch.setitem(sys.modules, "gigaam.vad_utils", fake)
-    segments, bounds = longform.segment_audio_file("call.wav", 16000)
-    assert isinstance(seen["file"], dict) and seen["file"]["sample_rate"] == 16000
-    assert seen["file"]["waveform"].shape == (1, 16000)
-    assert bounds == [(0, 1)]
+    def segment_audio_file(path, sr, device=None, vad_model_path=None):
+        seen.update(path=path, device=device, vad=vad_model_path)
+        return [[0] * 3, [0] * 4, [0] * 5], [(0.12345, 2.0), (2.5, 4.0), (9.0, 10.0)]
+    monkeypatch.setitem(sys.modules, "gigaam.vad_utils", types.SimpleNamespace(segment_audio_file=segment_audio_file))
+    monkeypatch.setattr(longform, "_run_batch", lambda model, chunks: [{3: " Привет. ", 4: "  ", 5: "Пока."}[len(c)] for c in chunks])
+    assert longform.transcribe_file(FakeModel(), "call.wav", "/models/vad.ckpt") == [
+        {"start": 0.123, "end": 2.0, "text": "Привет."}, {"start": 9.0, "end": 10.0, "text": "Пока."}]
+    assert seen == {"path": "call.wav", "device": "cpu", "vad": "/models/vad.ckpt"}
 
 
-def test_install_replaces_the_speech_packages_function(monkeypatch):
-    fake = types.ModuleType("gigaam.vad_utils")
-    fake.segment_audio_file = lambda *a, **k: "original"
-    monkeypatch.setitem(sys.modules, "gigaam.vad_utils", fake)
-    assert longform.install()
-    assert fake.segment_audio_file is longform.segment_audio_file
+def test_a_silent_file_is_an_empty_transcript(engine, monkeypatch):
+    monkeypatch.setitem(sys.modules, "gigaam.vad_utils", types.SimpleNamespace(segment_audio_file=lambda *a, **k: ([], [])))
+    assert longform.transcribe_file(FakeModel(), "silence.wav", "vad.ckpt") == []
 
 
 def test_failed_jobs_leave_a_traceback_in_the_log(tmp_path, monkeypatch):

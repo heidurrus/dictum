@@ -19,7 +19,7 @@
   let dirty = false;
 
   // A line added on the server (the question card, later a whisper) arrives through `value`: take it unless
-  // the BA has unsaved typing, which the next save sends anyway.
+  // there is unsaved typing, which the next save sends anyway.
   $effect(() => { const v = value || ""; untrack(() => { if (!dirty && v !== text) text = v; }); });
 
   async function save() {

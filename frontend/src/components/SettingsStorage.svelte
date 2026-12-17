@@ -42,6 +42,11 @@
     } finally { moving = null; }
   }
 
+  async function removeOld() {
+    if (!confirm(t("set.sto.old_confirm", { size: size(st.old_models) }))) return;
+    try { st = await api("/api/storage/old-models", { method: "DELETE" }); } catch (err) { toast(err.message, { kind: "danger" }); }
+  }
+
   const size = n => n >= 1024 ** 3 ? t("set.sto.gb", { n: (n / 1024 ** 3).toLocaleString(app.lang, { maximumFractionDigits: 1 }) })
                                    : t("set.sto.mb", { n: Math.max(1, Math.round(n / 1048576)).toLocaleString(app.lang) });
 </script>
@@ -52,7 +57,7 @@
     <div class="row">
       <div class="l"><b class="mono path">{st.path}</b>
         <small class="counts">{t("set.sto.counts", { projects: st.counts.projects, meetings: st.counts.meetings,
-          materials: st.counts.materials, whispers: st.counts.whispers })} · {size(st.bytes)}</small></div>
+          whispers: st.counts.whispers })} · {size(st.bytes)}</small></div>
       {#if st.movable && !done}<button class="btn sm" onclick={change} disabled={!!moving}>{t("set.sto.change")}</button>{/if}
       {#if desktop()}<button class="btn sm" onclick={() => reveal(st.path)}><Icon name="folder" size={14} /> {t("set.sto.show")}</button>{/if}
     </div>
@@ -73,6 +78,12 @@
     {#if done}
       <p class="note warn restart"><Icon name="info" size={14} /> {t("set.sto.restart", { path: done })}</p>
     {/if}
+  {/if}
+  {#if st?.old_models}
+    <div class="row old-models">
+      <span class="l"><b>{t("set.sto.old")}</b><small>{t("set.sto.old_d")}</small></span>
+      <button class="btn sm" onclick={removeOld}><Icon name="trash" size={14} /> {t("set.sto.old_delete", { size: size(st.old_models) })}</button>
+    </div>
   {/if}
   <label class="row">
     <span class="l"><b>{t("set.sto.audio")}</b><small>{t("set.sto.audio_d")}</small></span>

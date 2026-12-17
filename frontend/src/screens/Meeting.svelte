@@ -1,8 +1,7 @@
 <script>
   // A meeting (spec 5.0 C3, prototype-v5 pageSession after the recording ended): the header card, then two
-  // cards: "Транскрипт" (channel chips, search with a hit counter, the "with requirements" filter, lines with
-  // quotes and atom chips, the player) and "Заметки" (Markdown notes that save themselves, then the
-  // requirements from this meeting). The inspector keeps Резюме (recap styles) and Участники (rename).
+  // cards: "Транскрипт" (channel chips, search with a hit counter, lines, the player) and "Заметки" (Markdown notes that
+  // save themselves). The inspector keeps Резюме (recap styles) and Участники (rename).
   import { keyOf } from "../lib/keys.js";
   import Icon from "../components/Icon.svelte";
   import Page from "../components/Page.svelte";
@@ -11,14 +10,14 @@
   import NotesEditor from "../components/NotesEditor.svelte";
   import Recap from "../components/Recap.svelte";
   import AudioPill from "../components/AudioPill.svelte";
-  import { api } from "../lib/api.js";
-  import { extractAtoms } from "../lib/atoms.js";
+  import TranscribeButton from "../components/TranscribeButton.svelte";
+    import { api } from "../lib/api.js";
   import { adoptRecording, cap, clock, stopRecording, togglePause, transcribeSaved } from "../lib/capture.svelte.js";
   import { createLive } from "../lib/live.svelte.js";
   import { fmtTime, fmtDate, fmtDuration, speakerClass, speakerDisplay } from "../lib/format.js";
   import { saveText } from "../lib/save.js";
   import { audioLabel, fmtBytes, saveAudio } from "../lib/audio.js";
-  import { app, t, go, loadSources, toast, rememberSource, analysisOn, asrModelFor, projectAsrLang } from "../lib/state.svelte.js";
+  import { app, t, go, loadSources, toast, rememberSource, asrModelFor, projectAsrLang, asrLangs } from "../lib/state.svelte.js";
 
   let { id, autoSummarize = false, focusSeg = null, focusNotes = false } = $props();
 
@@ -33,19 +32,14 @@
   let titleEl = $state(null);
   let recapText = $state("");
 
-  // Business analysis off (5.0.4): no extraction, requirement chips, quote marks, "with requirements" filter or panel.
-  const ba = $derived(analysisOn());
-  // Lines that became atoms (FR-TR-03 / PM-17) and in-place corrections (PM-25).
-  const marks = $derived(ba ? source?.atom_marks || {} : {});
+  // In-place corrections (PM-25).
   let editSeg = $state(null);            // {idx, text}
   async function saveSegment() {
     const e = editSeg;
     editSeg = null;
     try {
-      const r = await api(`/api/sources/${id}/segments/${e.idx}`, { method: "PATCH", body: { text: e.text } });
+      await api(`/api/sources/${id}/segments/${e.idx}`, { method: "PATCH", body: { text: e.text } });
       await load();
-      if (r.broken.length && ba) toast(t("tr.quote_broken", { n: r.broken.length }), { kind: "danger", action: t("at.open"),
-                                                                                  onAction: () => go(`/atoms/atom/${r.broken[0]}`) });
     } catch (err) { toast(err.message, { kind: "danger" }); }
   }
   let summaryCopied = $state(false);
@@ -57,10 +51,10 @@
   }
 
   async function load() {
+    if (!id) return;                     // a recap that finished after the page was left
     loadError = "";
     try {
       source = await api(`/api/sources/${id}`);
-      if (source.kind === "material") { location.replace(`#/library/${id}`); return; }   // a material opens in Материалы
       names = { ...source.speaker_names };
       rememberSource(id);
     } catch (err) {
@@ -119,20 +113,6 @@
     await togglePause();
     live?.poll();
   }
-  // The question card (5.0 C4.3): a question heard in the call with its answer from the materials "в контексте".
-  const liveQuestion = $derived(liveSt?.question || null);
-  async function questionToNotes() {
-    const q = liveQuestion;
-    if (!q) return;
-    const line = t("q.note", { q: q.text, a: q.answer, src: q.citation?.title || "" });
-    try {
-      const res = await api(`/api/sources/${id}/notes/append`, { method: "POST", body: { line } });
-      if (source) source.notes = res.text;
-      toast(t("q.added"));
-      live?.dismissQuestion();
-    } catch (err) { toast(err.message, { kind: "danger" }); }
-  }
-
   // The recording stopped itself after a long silence (5.0 C4.3): said on the page until the meeting is processed.
   let stoppedBy = $state(null);
   $effect(() => { if (liveSt?.stopped?.reason === "silence") stoppedBy = liveSt.stopped; });
@@ -154,7 +134,7 @@
   // Documents and emails have no timing: shown as paragraphs, without the time column.
   const isText = $derived(source ? !source.segments.some(s => s.start != null) : false);
   const blockTitle = $derived(source?.kind === "email" ? t("tr.block.email")
-    : source?.kind === "document" ? t("tr.block.document") : t("nav.transcript"));
+    : source?.kind === "document" ? t("tr.block.document") : t("meet.tab.transcript"));
   const email = $derived(source?.meta?.email || null);
   const activeIdx = $derived.by(() => {
     if (!source || !playing && !now) return -1;
@@ -163,7 +143,7 @@
     return -1;
   });
 
-  // Opened from an atom's quote: bring its line into view and mark it briefly.
+  // Opened at a line: bring its line into view and mark it briefly.
   let flashIdx = $state(null);
   function showSegment(idx) {
     const seg = source?.segments.find(s => s.idx === idx);
@@ -191,10 +171,8 @@
     let idx = null;
     for (const seg of source?.segments || []) if (seg.start != null && seg.start <= seconds + 0.5) idx = seg.idx;
     if (idx == null && source?.segments.length) idx = source.segments[0].idx;
-    if (idx != null) { only = false; showSegment(idx); }
+    if (idx != null) showSegment(idx);
   }
-
-  const atomCount = $derived(app.sources.find(s => s.id === id)?.atom_count || 0);
 
   function seek(seconds) {
     if (!audio || seconds == null) return;
@@ -256,20 +234,15 @@
     source.asr_model || source.import_format]
     .filter(Boolean).join(" · ") : "");
 
-  // View: every line, or only the lines that became requirements. The search highlights and counts its hits;
+  // The search highlights and counts its hits;
   // Enter / ⇧Enter step through them.
-  let only = $state(false);
   let find = $state("");
   let focusIdx = $state(null);
   let side = $state("summary");          // inspector segment: summary | speakers
   let speed = $state(1);
-  let refine = $state(null);             // {note}: extract again, with a one-off instruction
   let hitAt = $state(0);
   const needle = $derived(find.trim().toLowerCase());
-  const markedCount = $derived(Object.keys(marks).length);
-  const lines = $derived(!source ? [] : source.segments.filter(s => !only || !ba || marks[s.idx]));
-  const PREFIX = { functional: "FR", nfr: "NFR", question: "Q", business: "BR", risk: "RSK", current: "AS" };
-  const typeClass = { functional: "fr", nfr: "nfr", question: "q", business: "br", risk: "rsk", current: "as" };
+  const lines = $derived(source ? source.segments : []);
   $effect(() => { if (audio) audio.playbackRate = speed; });
 
   const countIn = (text) => { if (!needle) return 0; const low = text.toLowerCase(); let n = 0, i = -1; while ((i = low.indexOf(needle, i + 1)) >= 0) { n++; i += needle.length - 1; } return n; };
@@ -282,63 +255,25 @@
     return base;
   });
   const hitTotal = $derived(hitBase.total || 0);
-  $effect(() => { needle; only; hitAt = 0; });
+  $effect(() => { needle; hitAt = 0; });
   function step(dir) {
     if (!hitTotal) return;
     hitAt = (hitAt + dir + hitTotal) % hitTotal;
     requestAnimationFrame(() => document.getElementById(`hit-${hitAt}`)?.scrollIntoView({ block: "center" }));
   }
 
-  // Quotes of the requirements made from a line, marked in its text; search hits on top.
-  function quoteParts(seg) {
-    const list = (marks[seg.idx] || []).filter(m => m.status !== "rejected" && m.quote);
-    const low = seg.text.toLowerCase();
-    const spans = [];
-    for (const m of list) {
-      const i = low.indexOf(m.quote.toLowerCase());
-      if (i >= 0) spans.push([i, i + m.quote.length]);
-    }
-    if (!spans.length) return [{ t: seg.text }];
-    spans.sort((a, b) => a[0] - b[0]);
-    const out = [];
-    let at = 0;
-    for (const [a, b] of spans) {
-      if (a < at) continue;
-      if (a > at) out.push({ t: seg.text.slice(at, a) });
-      out.push({ t: seg.text.slice(a, b), m: true });
-      at = b;
+  function pieces(seg) {
+    if (!needle) return [{ t: seg.text }];
+    const out = [], low = seg.text.toLowerCase();
+    let n = hitBase[seg.idx] || 0, at = 0, i;
+    while ((i = low.indexOf(needle, at)) >= 0) {
+      if (i > at) out.push({ t: seg.text.slice(at, i) });
+      out.push({ t: seg.text.slice(i, i + needle.length), h: n++ });
+      at = i + needle.length;
     }
     if (at < seg.text.length) out.push({ t: seg.text.slice(at) });
     return out;
   }
-  function pieces(seg) {
-    const parts = quoteParts(seg);
-    if (!needle) return parts;
-    const out = [];
-    let n = hitBase[seg.idx] || 0;
-    for (const p of parts) {
-      const low = p.t.toLowerCase();
-      let at = 0, i;
-      while ((i = low.indexOf(needle, at)) >= 0) {
-        if (i > at) out.push({ t: p.t.slice(at, i), m: p.m });
-        out.push({ t: p.t.slice(i, i + needle.length), m: p.m, h: n++ });
-        at = i + needle.length;
-      }
-      if (at < p.t.length) out.push({ t: p.t.slice(at), m: p.m });
-    }
-    return out;
-  }
-
-  // Requirements of this meeting, under the notes.
-  let atoms = $state([]);
-  $effect(() => {
-    const sid = id;
-    app.atomsVersion; atomCount; source?.status;
-    if (!sid || !app.currentProjectId || !ba) { atoms = []; return; }
-    api(`/api/projects/${app.currentProjectId}/atoms?source_id=${sid}`).then(b => { if (sid === id) atoms = b.atoms.filter(a => a.status !== "merged"); }).catch(() => {});
-  });
-  const quoteOf = a => a.evidence.find(e => e.source_id === id) || null;
-  const excerpt = q => (q.length > 90 ? q.slice(0, 88).trimEnd() + "…" : q);
 
   // Neighbouring sources: ⌥↑ / ⌥↓.
   const ordered = $derived([...app.sources].sort((a, b) => (b.created_at || 0) - (a.created_at || 0)));
@@ -355,7 +290,6 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (key === " " && source?.audio_url) { e.preventDefault(); togglePlay(); }
     else if (key === "/") { e.preventDefault(); document.getElementById("tr-find")?.focus(); }
-    else if (key === "Escape" && refine) refine = null;
   }
   // One "Save audio…" item per file the source keeps: a recording has both sides mixed plus each channel,
   // an import has the file the user dropped in.
@@ -365,14 +299,7 @@
     if (v === "copy") copyText();
     else if (v === "txt") saveText(`${source.title}.txt`, source.text);
     else if (v.startsWith("asr:")) retranscribe(v.slice(4));
-    else if (v === "extract") refine = { note: "" };
     else if (v.startsWith("audio:")) { const f = source.audio_files.find(x => x.id === v.slice(6)); if (f) saveAudio(source, f); }
-    else if (v === "library") go(`/library/${id}`);
-  }
-  function runRefine() {
-    const note = refine.note.trim();
-    refine = null;
-    extractAtoms(id, note || null);
   }
   const sub = $derived(meta + (email && (email.from || email.to) ? " · " + [email.from ? `${t("tr.email_from")}: ${email.from}` : "", email.to ? `${t("tr.email_to")}: ${email.to}` : ""].filter(Boolean).join(" · ") : ""));
 </script>
@@ -385,12 +312,6 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <h1 class="screen-title mt-title" contenteditable={source ? "true" : "false"} spellcheck="false" bind:this={titleEl}
         title={t("meet.title_tip")} aria-label={t("tr.edit_title")} onblur={saveTitle} onkeydown={titleKey}></h1>
-  {/snippet}
-  {#snippet below()}
-    <!-- 5.0.9: the meeting is in Материалы too; its labels, read-only (they are edited there) -->
-    {#if source?.labels?.length}
-      <div class="mlabels">{#each source.labels as l (l.id)}<span class="ltag" style="background:{l.color}1f;color:{l.color}" data-label={l.name}>{l.name}</span>{/each}</div>
-    {/if}
   {/snippet}
   {#snippet actions()}
     {#if source && isLive}
@@ -407,23 +328,9 @@
                  items={[{ value: "copy", label: copied ? t("tr.copied") : t("tr.copy_text"), icon: "copy" },
                          { value: "txt", label: t("tr.save_txt"), icon: "download" },
                          ...(audioItems.length ? [{ sep: true }, ...audioItems] : []),
-                         ...(source.in_library ? [{ sep: true }, { value: "library", label: t("tr.in_library"), icon: "folder" }] : []),
-                         ...(atomCount && ba ? [{ sep: true }, { value: "extract", label: t("tr.extract_again"), icon: "refresh", disabled: !!app.extracting[id] }] : []),
-                         ...(source.audio_url ? [{ sep: true }, ...["ru", "multi"].map(l => ({ value: "asr:" + l, label: `${t("tr.asr_again")} · ${t("mlang." + l)}`, icon: "wave" }))] : [])]} />
-        {#if !ba}
-          <!-- a meeting recorder: nothing to extract -->
-        {:else if app.extracting[id]}
-          <button class="btn primary" disabled><span class="spinner"></span> {app.extracting[id].message || t("src.st.extracting")}</button>
-        {:else if atomCount}
-          <button class="btn primary" onclick={() => go(`/atoms/source/${id}`)}>{t("tr.to_atoms", { n: atomCount })} <Icon name="arrow" size={14} /></button>
-        {:else}
-          <button class="btn primary" onclick={() => extractAtoms(id)}>{t("at.extract")}</button>
-        {/if}
+                         ...(source.audio_url ? [{ sep: true }, ...asrLangs().map(l => ({ value: "asr:" + l, label: asrLangs().length > 1 ? `${t("tr.asr_again")} · ${t("mlang." + l)}` : t("tr.asr_again"), icon: "wave" }))] : [])]} />
       {:else if source.audio_url && source.status !== "processing"}
-        <!-- the language is picked here (5.0.7): the project's default is ticked, the model of each is the hint -->
-        <PopMenu cls="btn primary tr-go" text={t("tr.transcribe")} ariaLabel={t("tr.transcribe")} align="right" chevron="chevd"
-                 value={projectAsrLang()} onpick={retranscribe}
-                 items={["ru", "multi"].map(l => ({ value: l, label: t("mlang." + l), hint: asrModelFor(l) }))} />
+        <TranscribeButton cls="btn primary tr-go" text={t("tr.transcribe")} onpick={retranscribe} />
       {/if}
     {/if}
   {/snippet}
@@ -443,9 +350,9 @@
     {#if isLive}
       <Panes contentClass="mt-content">
         <div class="sess-body">
-          <section class="card col tr-card live-card" aria-label={t("nav.transcript")}>
+          <section class="card col tr-card live-card" aria-label={t("meet.tab.transcript")}>
             <div class="col-head">
-              <h2 class="block-title">{t("nav.transcript")}</h2>
+              <h2 class="block-title">{t("meet.tab.transcript")}</h2>
               <span class="t3 opt">·</span>
               <span class="chan mic opt"><i></i><span class="trunc">{t("mt.ch.mic")}</span></span>
               <span class="chan sys opt"><i></i><span class="trunc">{t("mt.ch.sys")}</span></span>
@@ -471,18 +378,6 @@
           <section class="card col notes-card" aria-label={t("meet.tab.notes")}>
             <NotesEditor sourceId={id} value={source.notes} onsaved={text => { if (source) source.notes = text; }} />
           </section>
-          {#if liveQuestion}
-            {#key liveQuestion.id}
-              <div class="q-card" role="status">
-                <h4><Icon name="bolt" size={16} /> {t("q.title")}</h4>
-                <p>«{liveQuestion.text}» — {liveQuestion.answer}{#if liveQuestion.citation?.title} <span class="q-src">({liveQuestion.citation.title})</span>{/if}</p>
-                <div class="row">
-                  <button class="btn filled" onclick={questionToNotes}>{t("q.add")}</button>
-                  <button class="btn text" onclick={() => live?.dismissQuestion()}>{t("q.hide")}</button>
-                </div>
-              </div>
-            {/key}
-          {/if}
         </div>
       </Panes>
     {:else if source.status !== "ready"}
@@ -525,6 +420,7 @@
                 {#each chips as c (c.label)}<span class="chan {c.cls} opt" title={c.text}><i></i><span class="trunc">{c.text}</span></span>{/each}
               {/if}
               <span class="grow"></span>
+              <div class="find-edit">
               <label class="msearch sm">
                 <Icon name="search" size={14} />
                 <input id="tr-find" type="search" bind:value={find} placeholder={t("mt.find")} aria-label={t("tr.find")} title={t("mt.find_tip")}
@@ -533,29 +429,20 @@
                 {#if needle}<span class="hits num" aria-live="polite">{hitTotal ? t("mt.hits", { i: hitAt + 1, n: hitTotal }) : t("mt.no_hits")}</span>
                 {:else}<span class="kbd">/</span>{/if}
               </label>
-              {#if markedCount}
-                <div class="chips" role="group" aria-label={t("tr.view")}>
-                  <button class="fchip" class:on={!only} aria-pressed={!only} onclick={() => (only = false)}>{isText ? t("tr.all_paras") : t("tr.all_lines")}</button>
-                  <button class="fchip" class:on={only} aria-pressed={only} onclick={() => (only = true)}>{t("mt.with_reqs")}<span class="n">{markedCount}</span></button>
-                </div>
-              {/if}
               {#if !isText}
                 <button class="btn sm ghost icon" disabled={focusIdx == null} title={t("tr.correct_tip")} aria-label={t("tr.correct")}
                         onclick={() => { const s = source.segments.find(x => x.idx === focusIdx); if (s) editSeg = { idx: s.idx, text: s.text }; }}>
                   <Icon name="pencil" size={14} /></button>
               {/if}
+              </div>
             </div>
 
             <div class="col-body scroll">
               {#if !source.segments.length}
                 <div class="empty"><p>{t("tr.no_segments")}</p></div>
-              {:else if !lines.length}
-                <div class="empty"><p>{t("tr.none_found")}</p>
-                  <button class="btn" onclick={() => (only = false)}>{t("at.show_all")}</button></div>
               {:else}
                 <div class="transcript" class:text={isText}>
                   {#each lines as seg (seg.idx)}
-                    {@const m = marks[seg.idx]}
                     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
                     <div class="seg-line line" class:seg-row={!isText} class:para={isText} class:playing={seg.idx === activeIdx} class:flash={seg.idx === flashIdx}
                          class:focus={seg.idx === focusIdx} id="seg-{seg.idx}" onclick={() => (focusIdx = seg.idx)}
@@ -585,11 +472,7 @@
                         {:else}
                           <p>{#if seg.speaker && !isText}<span class="spk {channels ? (seg.speaker === 'BA' ? 'mic' : 'sys') : speakerClass(seg.speaker, speakerOrder)}"
                                 title={speakerDisplay(seg.speaker, seg.speaker_name, t)}>{speakerDisplay(seg.speaker, seg.speaker_name, t)}</span>{" "}{/if}{#each pieces(seg) as part, k (k)}{#if part.h != null}<mark
-                                class="hit" class:cur={part.h === hitAt} class:q={part.m} id="hit-{part.h}">{part.t}</mark>{:else if part.m}<mark class="q">{part.t}</mark>{:else}{part.t}{/if}{/each}{#if seg.corrected} <span class="badge" title={t("tr.corrected_hint")}>{t("tr.corrected")}</span>{/if}</p>
-                          {#if m}
-                            <div class="seg-atoms">{#each m as a, k (a.atom_id + ":" + k)}<button class="seg-atom" class:rejected={a.status === "rejected"} title={a.statement}
-                                onclick={e => { e.stopPropagation(); go(`/atoms/atom/${a.atom_id}`); }}><span class="type plain {typeClass[a.type]}">{PREFIX[a.type]}</span><span class="trunc">{a.statement}</span></button>{/each}</div>
-                          {/if}
+                                class="hit" class:cur={part.h === hitAt} id="hit-{part.h}">{part.t}</mark>{:else}{part.t}{/if}{/each}{#if seg.corrected} <span class="badge" title={t("tr.corrected_hint")}>{t("tr.corrected")}</span>{/if}</p>
                         {/if}
                       </div>
                     </div>
@@ -615,28 +498,6 @@
 
           <section class="card col notes-card" class:flash={flashNotes} aria-label={t("meet.tab.notes")}>
             <NotesEditor sourceId={id} value={source.notes} onsaved={text => { if (source) source.notes = text; }} />
-            {#if ba}
-            <div class="live-req">
-              <div class="col-head">
-                <h2>{t("mt.reqs")}</h2><span class="t3 num">{atoms.length || ""}</span><span class="grow"></span>
-                {#if atoms.length}<button class="btn sm ghost" onclick={() => go(`/atoms/source/${id}`)}>{t("mt.reqs_all")}</button>{/if}
-              </div>
-              <div class="scroll req-list">
-                {#each atoms as a (a.id)}
-                  {@const ev = quoteOf(a)}
-                  <button class="req" class:rejected={a.status === "rejected"} onclick={() => go(`/atoms/atom/${a.id}`)}
-                          title={t("at.open")}>
-                    <span class="type plain {typeClass[a.type]}">{a.rid || PREFIX[a.type]}</span>
-                    <span class="req-body"><span class="st">{a.statement}</span>
-                      {#if ev?.quote}<span class="qt">{#if ev.start != null}<span class="num">{fmtTime(ev.start)}</span> · {/if}«{excerpt(ev.quote)}»</span>{/if}</span>
-                    {#if a.status === "accepted"}<span class="status ok"><Icon name="check" size={12} /></span>{:else}<span></span>{/if}
-                  </button>
-                {:else}
-                  <p class="ctx-none">{app.extracting[id] ? app.extracting[id].message || t("src.st.extracting") : t("src.atoms_none")}</p>
-                {/each}
-              </div>
-            </div>
-            {/if}
           </section>
         </div>
 
@@ -678,28 +539,7 @@
   {/if}
 </Page>
 
-{#if refine && ba}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scrim" onclick={e => e.target === e.currentTarget && (refine = null)}>
-    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="refine-h">
-      <h2 id="refine-h">{t("tr.extract_again_q")}</h2>
-      <p>{t("at.reextract_hint")}</p>
-      <div class="field">
-        <label class="label" for="refine-note">{t("tr.refine_label")}</label>
-        <!-- svelte-ignore a11y_autofocus -->
-        <textarea class="input" id="refine-note" rows="3" bind:value={refine.note} autofocus placeholder={t("ai.refine_ph.extract")}></textarea>
-      </div>
-      <div class="acts">
-        <button class="btn" onclick={() => (refine = null)}>{t("at.cancel")}</button>
-        <button class="btn primary" onclick={runRefine}>{t("tr.extract_again_yes")}</button>
-      </div>
-    </div>
-  </div>
-{/if}
-
 <style>
-  .mlabels { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
-  .ltag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; }
   /* prototype-v5 "Session" (.sess-head, .sess-body, .col, .col-head, .col-body, .live-req, .req) and "Meetings" (.line) */
   audio { display: none; }
   .card { background: var(--surface); border-radius: var(--r-l); box-shadow: var(--shadow-1); min-width: 0; }
@@ -720,18 +560,10 @@
     border-left: 0; overflow: hidden; }
   .sess-body { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr); gap: 14px; height: 100%; min-height: 0; position: relative; }
   /* prototype-v5 .q-card: the dark card bottom-left */
-  .q-card { position: absolute; left: 24px; bottom: 24px; width: 380px; max-width: calc(100% - 48px); z-index: 5; background: var(--hud);
-    color: var(--hud-text); border-radius: 20px; padding: 16px 18px; box-shadow: var(--shadow-3); animation: qfade .25s; }
-  .q-card h4 { font-size: 14px; display: flex; gap: 8px; align-items: center; }
-  .q-card p { color: var(--hud-text-2); margin: 8px 0 12px; line-height: 20px; }
-  .q-card .row { display: flex; gap: 8px; }
-  .q-card .btn { background: var(--hud-2); color: var(--hud-text); height: 34px; border: 0; box-shadow: none; }
-  .q-card .btn.filled { background: var(--primary-c); color: var(--on-primary-c); }
-  :global(:root[data-theme="dark"]) .q-card .btn.text { color: var(--primary); }
   @keyframes qfade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-  @media (max-width: 760px) { .q-card { position: fixed; left: 16px; right: 16px; bottom: 16px; width: auto; max-width: none; } }
   .col { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .col-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--outline-2); flex: none; min-width: 0; flex-wrap: wrap; }
+  .find-edit { display: flex; align-items: center; gap: 6px; min-width: 0; }      /* the pencil never wraps away from the search */
   .col-head h2 { font-size: 15px; font-weight: 600; }
   .col-body { flex: 1; min-height: 0; padding: 8px 16px; }
 
@@ -745,10 +577,6 @@
   .msearch .kbd { background: none; }
   .hits { font-size: 12px; color: var(--text-3); white-space: nowrap; }
   .chips { display: inline-flex; gap: 6px; }
-  .fchip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: none;
-    box-shadow: inset 0 0 0 1px var(--outline); font: 500 13px/1 var(--font); color: var(--text-2); cursor: pointer; white-space: nowrap; }
-  .fchip.on { background: var(--secondary-c); box-shadow: none; color: var(--text); }
-  .fchip .n { opacity: .7; font-variant-numeric: tabular-nums; }
 
   .transcript { padding: 4px 0 var(--s-9); }
   .line { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; padding: 8px 6px; line-height: 22px; border-radius: 8px;
@@ -771,16 +599,10 @@
   .seg-text p { font: 400 14px/22px var(--font); text-wrap: pretty; }
   .para .seg-text p { font-size: var(--size-read); line-height: var(--lh-read); }
   mark { color: inherit; }
-  mark.q { background: var(--mark); border-radius: 3px; padding: 0 2px; }
   mark.hit { background: var(--primary-c); color: var(--on-primary-c); border-radius: 3px; padding: 0; }
   mark.hit.cur { box-shadow: 0 0 0 2px var(--primary); }
   .seg-edit { font: 400 14px/22px var(--font); }
   .seg-text .actions { margin-top: var(--s-3); }
-  .seg-atoms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-  .seg-atom { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 4px; border: 0; border-radius: 6px;
-    background: var(--surface-2); font-size: 12px; color: var(--text-2); max-width: min(100%, 52ch); cursor: pointer; }
-  .seg-atom:hover { background: var(--surface-3); color: var(--text); }
-  .seg-atom.rejected .trunc { text-decoration: line-through; color: var(--text-3); }
 
   .player { display: flex; align-items: center; gap: var(--s-5); height: 52px; padding: 0 16px; border-top: 1px solid var(--outline-2); flex: none; }
   .play { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--text); color: var(--surface); display: grid; place-items: center;
@@ -809,18 +631,6 @@
   .rough-note { margin: var(--s-5) 0 0; color: var(--text-3); font-size: 13px; font-style: italic; }
   .rough-lines { max-width: 80ch; }
   .listening { display: flex; gap: 10px; align-items: center; color: var(--text-3); padding: 10px 6px; font-style: italic; }
-  .live-req { border-top: 1px solid var(--outline-2); display: flex; flex-direction: column; min-height: 0; max-height: 45%; flex: none; }
-  .live-req .col-head { border-bottom: 0; }
-  .req-list { padding-bottom: 6px; min-height: 0; }
-  .req { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding: 8px 16px; border: 0; background: none; width: 100%;
-    text-align: left; align-items: start; cursor: pointer; font: inherit; color: inherit; }
-  .req:hover { background: var(--surface-2); }
-  .req .type { padding-top: 2px; }
-  .req-body { display: grid; min-width: 0; }
-  .req .st { font-size: 14px; line-height: 20px; }
-  .req .qt { color: var(--text-3); font-size: 12px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .req.rejected .st { text-decoration: line-through; color: var(--text-3); }
-  .ctx-none { padding: 12px 16px 16px; color: var(--text-3); }
 
   .speakers { display: grid; gap: var(--s-5); grid-template-columns: minmax(0, 1fr); }
   .speaker { display: grid; grid-template-columns: minmax(80px, 120px) minmax(0, 1fr); gap: var(--s-4); align-items: center; }
@@ -828,6 +638,5 @@
   /* Narrow: the cards stack, the transcript first. */
   @container ws (max-width: 860px) {
     .sess-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(420px, 1fr) auto; height: auto; }
-    .live-req { max-height: none; }
   }
 </style>

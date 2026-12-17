@@ -26,32 +26,13 @@ from core.paths import app_data_dir
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-STAGES = ["global", "summary", "recap_brief", "recap_bullets", "recap_actions", "extract", "dedup", "frd", "quality",
-          "fix", "export", "decompose", "invest", "ask", "whisper"]
-DEFAULTS = {"global": "house-rules", "summary": "summarize-source", "extract": "extract-requirements",
-            "dedup": "find-duplicates", "frd": "write-frd", "quality": "quality-check",
-            "fix": "fix-requirement", "export": "export-standard", "decompose": "split-into-stories",
-            "invest": "invest-check", "recap_brief": "recap-brief", "recap_bullets": "recap-bullets",
-            "recap_actions": "recap-actions", "ask": "ask", "whisper": "whisper"}
-FRD_KINDS = {"purpose", "context", "functional", "nfr", "out_of_scope", "questions", "business", "current", "risks"}
-FRD_REQUIRED = {"functional", "nfr", "questions"}            # requirements must always have a home
-ATOM_TYPES = ["functional", "nfr", "question", "business", "risk", "current"]
-# Where each atom type lives in a document: the section kind that places it.
-TYPE_SECTION = {"functional": "functional", "nfr": "nfr", "question": "questions", "business": "business",
-                "risk": "risks", "current": "current"}
-DEFAULT_ATOM_TYPES = ["functional", "nfr", "question"]
-
-
-def doc_atom_types(meta):
-    """Atom types a document type places (each gets exactly one block), and the ones it only reads."""
-    placed = meta.get("atom_types")
-    if placed is None:
-        placed = [] if meta.get("requirements") == "none" else list(DEFAULT_ATOM_TYPES)
-    return [t for t in placed if t in ATOM_TYPES], [t for t in meta.get("context_types") or [] if t in ATOM_TYPES]
-BUILTIN_RULES = ["not_measurable", "vague", "ambiguous", "compound", "untestable"]
+STAGES = ["global", "recap_brief", "recap_bullets", "recap_actions", "whisper"]
+DEFAULTS = {"global": "house-rules", "recap_brief": "recap-brief", "recap_bullets": "recap-bullets",
+            "recap_actions": "recap-actions", "whisper": "whisper"}
+# Steps removed in 6.0: skills the user made for them stay in their folder and are not listed.
+REMOVED_STAGES = {"summary", "extract", "dedup", "frd", "quality", "fix", "export", "decompose", "invest", "ask"}
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
-KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
-ALLOWED_FILES = {".md", ".txt", ".docx", ".yaml", ".yml", ".json", ".csv"}
+ALLOWED_FILES = {".md", ".txt", ".yaml", ".yml", ".json", ".csv"}
 MAX_IMPORT_BYTES = 20 * 1024 * 1024
 MAX_IMPORT_FILES = 60
 
@@ -142,7 +123,7 @@ def title_text(title, lang):
     return str(title or "")
 
 
-def validate(meta, instructions, folder=None):
+def validate(meta, instructions):
     """Raise SkillError with every problem found, in one message."""
     errors = []
     name, stage = meta.get("name"), meta.get("stage")
@@ -152,81 +133,10 @@ def validate(meta, instructions, folder=None):
         errors.append(f"stage: one of {', '.join(STAGES)}")
     if not title_text(meta.get("title"), "ru").strip() and not title_text(meta.get("title"), "en").strip():
         errors.append("title: must not be empty")
-    if stage not in ("global", "export") and not instructions.strip():
+    if stage != "global" and not instructions.strip():
         errors.append("the instructions must not be empty")
-    if stage == "frd":
-        errors += _validate_sections(meta.get("sections"), doc_atom_types(meta)[0])
-        bad = [t for t in (meta.get("atom_types") or []) + (meta.get("context_types") or []) if t not in ATOM_TYPES]
-        if bad:
-            errors.append("atom_types / context_types: " + ", ".join(ATOM_TYPES))
-        if "decompose" in meta and not isinstance(meta["decompose"], bool):
-            errors.append("decompose: true or false")
-    if stage == "quality":
-        errors += _validate_quality(meta)
-    if stage == "export":
-        tpl = meta.get("template")
-        if tpl not in ("builtin:neutral", "builtin:gost") and not (
-                tpl == "template.docx" and folder and os.path.isfile(os.path.join(folder, "template.docx"))):
-            errors.append("template: 'template.docx' in the skill folder (or a built-in template)")
-        if meta.get("numbering", "dot") not in ("dot", "plain"):
-            errors.append("numbering: 'dot' (1.2.) or 'plain' (1.2)")
     if errors:
         raise SkillError("; ".join(errors))
-
-
-def _validate_sections(sections, placed_types=None):
-    if not isinstance(sections, list) or not sections:
-        return ["sections: a list of document sections"]
-    errors, keys = [], set()
-    for i, sec in enumerate(sections, 1):
-        if not isinstance(sec, dict):
-            errors.append(f"section {i}: must have key and title")
-            continue
-        key = sec.get("key")
-        if not isinstance(key, str) or not KEY_RE.match(key):
-            errors.append(f"section {i}: key must be lowercase latin letters, digits, '_'")
-            continue
-        if key in keys:
-            errors.append(f"section {i}: key '{key}' is used twice")
-        keys.add(key)
-        if not title_text(sec.get("title"), "ru").strip():
-            errors.append(f"section '{key}': title must not be empty")
-        if key not in FRD_KINDS and not str(sec.get("instructions") or "").strip():
-            errors.append(f"section '{key}': say what the AI should write there (instructions)")
-        if sec.get("format") not in (None, "text", "table"):
-            errors.append(f"section '{key}': format is text or table")
-        if sec.get("format") == "table":
-            cols = sec.get("columns")
-            if key in FRD_KINDS and key != "risks":
-                errors.append(f"section '{key}': the built-in sections can't be tables")
-            if not isinstance(cols, list) or len(cols) < 2 or any(not title_text(c, "ru").strip() for c in cols):
-                errors.append(f"section '{key}': a table needs at least two named columns")
-    placed_types = DEFAULT_ATOM_TYPES if placed_types is None else placed_types
-    missing = {TYPE_SECTION[t] for t in placed_types} - keys
-    if missing:
-        errors.append("sections must include " + ", ".join(sorted(missing)) + " (every atom type the document places needs a section)")
-    return errors
-
-
-def _validate_quality(meta):
-    errors = []
-    words = meta.get("vague_words", {})
-    if not isinstance(words, dict) or any(not isinstance(v, list) for v in words.values()):
-        errors.append("vague_words: lists per language, e.g. ru: [быстр, удобн]")
-    rules = meta.get("rules", [])
-    if not isinstance(rules, list):
-        errors.append("rules: a list of your own checks")
-    else:
-        seen = set()
-        for r in rules:
-            rid = r.get("id") if isinstance(r, dict) else None
-            if not isinstance(rid, str) or not KEY_RE.match(rid) or rid in BUILTIN_RULES or rid in seen:
-                errors.append("each rule needs a unique id (lowercase latin, digits, '_')")
-                continue
-            seen.add(rid)
-            if not str(r.get("title") or "").strip() or not str(r.get("description") or "").strip():
-                errors.append(f"rule '{rid}': needs a title and a description")
-    return errors
 
 
 def _load(folder, builtin):
@@ -235,13 +145,23 @@ def _load(folder, builtin):
     try:
         with open(path, encoding="utf-8") as f:
             meta, body = parse(f.read())
-        validate(meta, body, folder)
+        validate(meta, body)
         if meta["name"] != fallback:
             raise SkillError(f"name '{meta['name']}' must match the folder name '{fallback}'")
         return Skill(meta["name"], title_text(meta["title"], "ru"), title_text(meta.get("description") or "", "ru"), meta["stage"], body,
                      meta, builtin, folder, None, int(meta.get("version") or 1))
     except (OSError, SkillError, ValueError, TypeError) as e:
         return Skill(fallback, fallback, "", "", "", {}, builtin, folder, str(e))
+
+
+def _is_removed(skill):
+    if not skill.error:
+        return False
+    try:
+        with open(os.path.join(skill.path, "SKILL.md"), encoding="utf-8") as f:
+            return parse(f.read())[0].get("stage") in REMOVED_STAGES
+    except (OSError, SkillError, ValueError):
+        return False
 
 
 def all_skills():
@@ -253,7 +173,9 @@ def all_skills():
         for entry in sorted(os.listdir(base)):
             folder = os.path.join(base, entry)
             if os.path.isdir(folder) and os.path.isfile(os.path.join(folder, "SKILL.md")):
-                out.append(_load(folder, builtin))
+                skill = _load(folder, builtin)
+                if not _is_removed(skill):
+                    out.append(skill)
     return out
 
 
@@ -308,22 +230,17 @@ def create(from_name, title=None, name=None):
         new_title = f"{src.title} (копия)"
     meta.update(name=new, title=new_title, version=1)
     meta.pop("short", None)                 # a copy is known by its own title, not the original's short name
-    if src.stage == "export" and str(meta.get("template", "")).startswith("builtin:"):
-        from core import docx_export             # the built-in look becomes an editable Word file
-        with open(os.path.join(folder, "template.docx"), "wb") as f:
-            f.write(docx_export.starter(meta["template"].split(":", 1)[1]))
-        meta["template"] = "template.docx"
     _write(folder, meta, src.instructions)
     return get(new)
 
 
-def _snapshot(skill, suffix="md"):
+def _snapshot(skill):
     hist = os.path.join(skill.path, ".history")
     os.makedirs(hist, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
-    src = os.path.join(skill.path, "SKILL.md" if suffix == "md" else "template.docx")
+    src = os.path.join(skill.path, "SKILL.md")
     if os.path.isfile(src):
-        shutil.copy2(src, os.path.join(hist, f"{stamp}.{suffix}"))
+        shutil.copy2(src, os.path.join(hist, f"{stamp}.md"))
 
 
 def _set_text(meta, key, value, lang):
@@ -350,7 +267,7 @@ def save(name, title=None, description=None, instructions=None, settings=None, l
         meta[key] = value
     meta["version"] = int(meta.get("version") or 1) + 1
     body = skill.instructions if instructions is None else instructions
-    validate(meta, body, skill.path)
+    validate(meta, body)
     _snapshot(skill)
     _write(skill.path, meta, body)
     return get(name)
@@ -364,23 +281,20 @@ def history(name):
     out = []
     for fn in sorted(os.listdir(hist), reverse=True):
         stamp, _, ext = fn.rpartition(".")
-        if ext in ("md", "docx"):
-            out.append({"id": fn, "kind": "template" if ext == "docx" else "text",
-                        "at": time.mktime(time.strptime(stamp[:15], "%Y%m%d-%H%M%S"))})
+        if ext == "md":
+            out.append({"id": fn, "at": time.mktime(time.strptime(stamp[:15], "%Y%m%d-%H%M%S"))})
     return out
 
 
 def history_text(name, entry):
     skill = _custom(name)
     path = _history_path(skill, entry)
-    if not entry.endswith(".md"):
-        raise SkillError("only text versions can be shown")
     with open(path, encoding="utf-8") as f:
         return f.read()
 
 
 def _history_path(skill, entry):
-    if not re.match(r"^[0-9-]+\.(md|docx)$", entry or ""):
+    if not re.match(r"^[0-9-]+\.md$", entry or ""):
         raise SkillError("version not found")
     path = os.path.join(skill.path, ".history", entry)
     if not os.path.isfile(path):
@@ -392,17 +306,13 @@ def restore(name, entry):
     """Bring back an earlier version (the current one is kept in history too)."""
     skill = _custom(name)
     path = _history_path(skill, entry)
-    if entry.endswith(".md"):
-        with open(path, encoding="utf-8") as f:
-            meta, body = parse(f.read())
-        meta["name"] = name
-        validate(meta, body, skill.path)
-        _snapshot(skill)
-        meta["version"] = int(skill.version) + 1
-        _write(skill.path, meta, body)
-    else:
-        _snapshot(skill, "docx")
-        shutil.copy2(path, os.path.join(skill.path, "template.docx"))
+    with open(path, encoding="utf-8") as f:
+        meta, body = parse(f.read())
+    meta["name"] = name
+    validate(meta, body)
+    _snapshot(skill)
+    meta["version"] = int(skill.version) + 1
+    _write(skill.path, meta, body)
     return get(name)
 
 
@@ -424,63 +334,19 @@ def undelete(name):
     return get(name)
 
 
-def set_template(name, data):
-    """Replace the Word template of your export skill (previous one kept in history)."""
-    skill = _custom(name)
-    if skill.stage != "export":
-        raise SkillError("only export skills have a Word template")
-    check_docx(data)
-    _snapshot(skill, "docx")
-    tmp = os.path.join(skill.path, "template.docx.tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, os.path.join(skill.path, "template.docx"))
-    if skill.meta.get("template") != "template.docx":
-        save(name, settings={"template": "template.docx"})
-    return get(name)
-
-
-def check_docx(data):
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            if "word/document.xml" not in z.namelist():
-                raise SkillError("this is not a Word document (.docx)")
-    except zipfile.BadZipFile:
-        raise SkillError("this is not a Word document (.docx)")
-
-
-def template_bytes(skill):
-    tpl = skill.meta.get("template", "builtin:neutral")
-    if str(tpl).startswith("builtin:"):
-        from core import docx_export
-        return docx_export.starter(tpl.split(":", 1)[1])
-    with open(os.path.join(skill.path, "template.docx"), "rb") as f:
-        return f.read()
-
-
-def template_path(name):
-    skill = _custom(name)
-    return os.path.join(skill.path, "template.docx")
-
-
 # ── sharing ──────────────────────────────────────────────────────────────────
 
 def export_zip(name):
     skill = get(name)
-    builtin_look = skill.stage == "export" and str(skill.meta.get("template", "")).startswith("builtin:")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for folder, dirs, files in os.walk(skill.path):
             dirs[:] = [d for d in dirs if d != ".history" and not d.startswith(".")]
             for fn in files:
-                if fn.endswith(".tmp") or fn.startswith(".") or (builtin_look and fn == "SKILL.md"):
+                if fn.endswith(".tmp") or fn.startswith("."):
                     continue
                 full = os.path.join(folder, fn)
                 z.write(full, os.path.join(skill.name, os.path.relpath(full, skill.path)))
-        if builtin_look:
-            meta = dict(skill.meta, template="template.docx")          # share the look as a real file
-            z.writestr(f"{skill.name}/SKILL.md", dump(meta, skill.instructions))
-            z.writestr(f"{skill.name}/template.docx", template_bytes(skill))
     return buf.getvalue()
 
 
@@ -509,9 +375,7 @@ def import_file(filename, data):
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             with open(dest, "wb") as f:
                 f.write(content)
-        if "template.docx" in files:
-            check_docx(files["template.docx"])
-        validate(meta, body, staging)
+        validate(meta, body)
         _write(staging, meta, body)
         os.replace(staging, os.path.join(custom_dir(), name))
     finally:

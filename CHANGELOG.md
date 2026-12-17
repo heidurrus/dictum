@@ -1,5 +1,20 @@
 # Changelog
 
+## 6.0.0 (2026-12-17)
+
+Dictum is a recorder for meetings and whispers again, and Claude can read what it wrote down.
+
+- **Claude reads your meetings.** Settings → Claude connects Claude Desktop with one button; Claude Code and any other app that speaks MCP get a line to copy. Claude can search what was said and written, list meetings, and read transcripts, notes, recaps and whispers, with names, times and links that open the exact line. It works even when Dictum is closed. It is read-only: nothing can be changed or deleted from there. Projects marked "Local only" are not visible to it at all. What it finds goes to the app that asked, so with Claude it goes to Anthropic.
+- **New speech model: GigaAM v4.** One model for Russian and English, mixed speech included, with punctuation. It replaces the choice between a Russian and a multilingual model; the first start downloads it (about 490 MB). Kazakh, Uzbek, Kyrgyz and 18 more languages are in GigaAM Multilingual v2 (1.6 GB), an optional download in Settings → Models; with both installed, recording, import and "Transcribe" offer the language.
+- **The business-analysis half is gone**: requirements, documents, the backlog, Jira, Word and Excel export, and the skills behind them. So are Ask, the Library with its graph and labels, the question card during a call and the index model. What is left: Meetings, Whisper, Settings.
+- **Nothing you made is deleted.** Requirements, documents and materials from 5.x stay in the database and on disk, and a project file still carries them; Dictum 5.0.10 shows them. Your own skills for the removed steps stay in their folder.
+- **Search finds word forms.** "заявка" finds "заявок", "meeting" finds "meetings", "отчет" finds "отчёт".
+- **A transcription or a recap can be cancelled** from the status chip. The audio and the earlier text stay.
+- Settings → Storage offers to delete the speech and index models this version no longer uses.
+- Recaps and whispers are written for anyone, not for a business analyst. Claude recaps use Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5.
+- Telling speakers apart installs its package the first time you use it, so a fresh setup is lighter. Long recordings no longer need a Hugging Face token; only telling speakers apart does.
+- Fixed: opening a project file that contains recordings failed. If the Apple GPU can't run the speech model, the work moves to the CPU instead of failing.
+
 ## 5.0.10 (2026-10-15)
 
 - **The Library is one list of everything the project knows, and every row opens.** It opens in the list (the graph and tiles are still a click away). Double-click a row, press Enter on it, or click its title or the arrow that appears on hover: a meeting opens its page, a meeting's notes open the meeting at its notes, your whispers open Whisper, a file or a pasted text opens itself. The panel's main button does the same.
