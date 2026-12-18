@@ -8,13 +8,7 @@
   import Meetings from "./screens/Meetings.svelte";
   import Meeting from "./screens/Meeting.svelte";
   import Settings from "./screens/Settings.svelte";
-  import Atoms from "./screens/Atoms.svelte";
-  import DocumentScreen from "./screens/Document.svelte";
   import Skills from "./screens/Skills.svelte";
-  import Backlog from "./screens/Backlog.svelte";
-  import Export from "./screens/Export.svelte";
-  import Library from "./screens/Library.svelte";
-  import Ask from "./screens/Ask.svelte";
   import Whisper from "./screens/Whisper.svelte";
   import Onboarding from "./screens/Onboarding.svelte";
   import Tutorial from "./components/Tutorial.svelte";
@@ -24,8 +18,7 @@
   import { cap, recordFromShell, stopRecording } from "./lib/capture.svelte.js";
   import { toggleWhisper } from "./lib/whisper.svelte.js";
   import { progressText } from "./lib/progress.js";
-  import { app, t, go, loadProjects, loadSources, setLang, applyTheme, setTheme, isDark, loadStatus, undoLast, toggleInspector, jobsTick,
-           analysisOn, BA_ROUTES, BA_PATHS } from "./lib/state.svelte.js";
+  import { app, t, go, loadProjects, loadSources, setLang, applyTheme, setTheme, isDark, undoLast, toggleInspector, jobsTick, noteAsrModels } from "./lib/state.svelte.js";
 
   let ready = $state(false);
   let error = $state("");
@@ -35,7 +28,7 @@
   setLangSource(() => app.lang);
   setJobStartedHook(jobsTick);
   // Screens rebuilt on panes; the others still scroll as one page inside the main area.
-  const INSPECTOR = { transcript: "source", atoms: "atoms", document: "document", backlog: "backlog", skills: "skills" };
+  const INSPECTOR = { transcript: "source", skills: "skills" };
   // The first run (5.0 C8) replaces the shell until it is done; #/onboarding opens it again from Help.
   const onboarding = $derived(ready && (!onb.done || app.route.name === "onboarding"));
   function onKey(e) {
@@ -54,7 +47,7 @@
     // Everything else comes from the hotkeys map (settings; the defaults until it has loaded).
     const action = actionFor(e, app.settings?.hotkeys);
     if (!action) return;
-    // A binding without ⌘ (⌥Space) must not fire while the BA is typing.
+    // A binding without ⌘ (⌥Space) must not fire while typing.
     if (!(e.metaKey || e.ctrlKey) && e.target.closest?.("input:not([type=checkbox]), textarea, select, [contenteditable]")) return;
     if (action === "record") {
       if (!app.device.desktop) return;            // a browser tab keeps ⌘R as the reload
@@ -62,11 +55,6 @@
       recordFromShell();
     } else if (action === "palette") { e.preventDefault(); app.palette = !app.palette; }
     else if (action === "theme") { e.preventDefault(); setTheme(isDark() ? "light" : "dark"); }
-    else if (action === "ask") {
-      e.preventDefault();
-      go("/ask");
-      requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("dictum:ask-focus")));   // the composer
-    }
     else if (action === "whisper") {      // go to Шепнуть and start listening; pressed again while listening, stop
       e.preventDefault();
       go("/whisper");
@@ -74,7 +62,6 @@
     }
     else if (/^nav\d$/.test(action)) {
       const path = RAIL_PATHS[Number(action.slice(3)) - 1];
-      if (path && BA_PATHS.has(path) && !analysisOn()) { e.preventDefault(); return; }   // hidden in a notes-only project
       if (path) { e.preventDefault(); app.palette = false; go(path); }
     }
   }
@@ -95,28 +82,15 @@
   $effect(() => {
     if (ready && app.route.name === "home") go("/meetings");
   });
-  // Business analysis off (5.0.4): its screens are not there; an address, a link or a project switch lands on Встречи.
-  const ba = $derived(analysisOn());
-  $effect(() => {
-    if (ready && !ba && BA_ROUTES.has(app.route.name)) go("/meetings");
-  });
-  $effect(() => { app.atomsVersion; loadStatus(); });
 
   async function boot() {
     setLang(app.lang);
     try {
-      const [device, models, health] = await Promise.all([
-        api("/device-info"), api("/models"), api("/health").catch(() => null)]);
+      const [device, health] = await Promise.all([api("/device-info"), api("/health").catch(() => null)]);
       app.device = device;
-      app.models = models;
       app.health = health;
-      api("/settings").then(async s => {                                 // hotkeys; the defaults work meanwhile
-        app.settings = s;
-        // 5.0.5: the one speech model of earlier versions (kept in this browser) becomes its language's model, once.
-        if (s.asr_model_ru === "" && s.asr_model_multi === "" && app.options.model)
-          app.settings = await api("/settings", { method: "POST", body: { model: app.options.model } });
-      }).catch(() => {});
-      if (!models.includes(app.options.model)) app.options.model = models[0];
+      api("/settings").then(s => (app.settings = s)).catch(() => {});      // hotkeys; the defaults work meanwhile
+      api("/api/asr/models").then(noteAsrModels).catch(() => {});
       if (app.options.device !== "cpu" && !device.cuda && !device.mps) app.options.device = "cpu";
       if (app.options.device === "cuda" && !device.cuda && device.mps) app.options.device = "mps";
       await loadProjects();
@@ -145,26 +119,12 @@
       <div class="page">
         {#if app.route.name === "meetings"}
           <Meetings />
-        {:else if BA_ROUTES.has(app.route.name) && !ba}
-          <!-- business analysis is off: the effect above goes to Встречи -->
-        {:else if app.route.name === "atoms"}
-          <Atoms />
-        {:else if app.route.name === "document"}
-          <DocumentScreen />
-        {:else if app.route.name === "backlog"}
-          <Backlog />
-        {:else if app.route.name === "export"}
-          <Export />
         {:else if app.route.name === "skills"}
           <Skills />
         {:else if app.route.name === "transcript"}
           {#key app.route.id}<Meeting id={app.route.id} autoSummarize={app.route.summarize} focusSeg={app.route.seg} focusNotes={app.route.notes} />{/key}
         {:else if app.route.name === "settings"}
           <Settings />
-        {:else if app.route.name === "library"}
-          <Library />
-        {:else if app.route.name === "ask"}
-          {#key app.currentProjectId}<Ask />{/key}
         {:else if app.route.name === "whisper"}
           <Whisper />
         {/if}

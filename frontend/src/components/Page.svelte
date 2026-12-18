@@ -43,7 +43,6 @@
 <style>
   .workspace { flex: 1; }
   .on { color: var(--primary); }
-  .tb-title :global(.title-btn) { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: text; text-align: left; max-width: 100%; }
   .crumb { display: inline-flex; align-items: center; gap: 4px; justify-self: start; height: 24px; padding: 0 8px 0 4px; margin: 0 0 2px -4px;
     border: 0; border-radius: 12px; background: none; color: var(--text-2); font-size: 13px; font-weight: 500; cursor: pointer; }
   .crumb:hover { background: var(--surface-2); color: var(--text); }

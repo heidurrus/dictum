@@ -3,8 +3,8 @@ import { keyOf } from "./keys.js";
 
 // The same map as core/settings.py DEFAULTS, used until /settings has loaded (or if it fails).
 export const DEFAULT_HOTKEYS = {
-  record: "cmd+r", palette: "cmd+k", theme: "cmd+shift+l", ask: "cmd+j", whisper: "alt+space",
-  nav1: "cmd+1", nav2: "cmd+2", nav3: "cmd+3", nav4: "cmd+4", nav5: "cmd+5", nav6: "cmd+6", nav7: "cmd+7", nav8: "cmd+8",
+  record: "cmd+r", palette: "cmd+k", theme: "cmd+shift+l", whisper: "alt+space",
+  nav1: "cmd+1", nav2: "cmd+2", nav3: "cmd+3",
 };
 
 const NAMED = { space: " ", esc: "Escape", escape: "Escape", enter: "Enter" };

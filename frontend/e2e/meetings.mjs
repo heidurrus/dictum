@@ -25,7 +25,7 @@ for (const [lang, s] of Object.entries(L)) {
   const ctx = await browser.newContext({ locale: s.locale, viewport: { width: 1360, height: 900 } });
   const page = await ctx.newPage();
   page.on("pageerror", e => errors.push(`${lang}: ${e.message}`));
-  page.on("response", r => { if (r.status() >= 400 && !/\/summarize$/.test(new URL(r.url()).pathname)) errors.push(`${lang}: ${r.status()} ${r.url()}`); });
+  page.on("response", r => { if (r.status() >= 400) errors.push(`${lang}: ${r.status()} ${r.url()}`); });
   const step = name => console.log(`✓ [${lang}]`, name);
 
   await page.goto(base + "/");
@@ -68,17 +68,16 @@ for (const [lang, s] of Object.entries(L)) {
   await page.waitForURL(/#\/meeting\//);
   step("double-click opens the meeting");
 
-  // The record panel (5.0.2, 5.0.5): microphone, a line for system audio, the meeting's language, who-said-what, Start.
+  // The record panel (5.0.2): microphone, a line for system audio, who-said-what, Start.
   // No model list and no CPU/GPU here (those are in Settings → Модели); Escape and an outside click close it.
   await page.goto(base + "/#/meetings");
   const chev = page.locator(".rec-wrap .chev");
   const pop = page.locator(".rec-pop");
   await chev.click();
   await pop.locator("#rec-mic").waitFor();
-  await pop.locator(".ml[data-installed]:not([data-installed=''])").waitFor();
   await pop.locator(".rp-sys").waitFor();
   await pop.locator(".rp-start").waitFor();
-  if (await pop.locator("details, .models").count() || await pop.getByRole("button", { name: "CPU" }).count()) throw new Error("the record panel still has the model list or CPU/GPU");
+  if (await pop.locator("details, .models, .ml").count() || await pop.getByRole("button", { name: "CPU" }).count()) throw new Error("the record panel has a model list, a language or CPU/GPU");
   if (await pop.evaluate(el => getComputedStyle(el).textAlign) !== "left") throw new Error("the record panel is not left-aligned");
   await pop.locator("#rec-mic").focus();
   await page.keyboard.press("Escape");
@@ -87,10 +86,7 @@ for (const [lang, s] of Object.entries(L)) {
   await pop.waitFor();
   await page.mouse.click(5, 450);
   await pop.waitFor({ state: "detached" });
-  await chev.click();
-  await pop.locator(".ml .linkish").click();
-  await page.waitForURL(/#\/settings\/models/);
-  step("record panel: calm summary, Escape and outside click close it, Change goes to Settings → Models");
+  step("record panel: calm summary, Escape and outside click close it");
   await ctx.close();
 }
 await browser.close();

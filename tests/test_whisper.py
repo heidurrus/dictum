@@ -1,6 +1,6 @@
-"""Шепнуть (5.0 C7): relative dates in both languages, the parse (two items, project by name and by label), capture
+"""Шепнуть (5.0 C7): relative dates in both languages, the parse (two items, project by name), capture
 through the meeting recorder (one channel, auto-stop after speech then silence), the one-recorder 409 rules, the
-reminder scheduler, "Сделать вопросом", and the inbox staying out of every project."""
+reminder scheduler, and the inbox staying out of every project."""
 import datetime as dt
 import os
 import threading
@@ -68,13 +68,12 @@ def fake_complete(calls):
 
 def test_whisper_two_items():
     calls = []
-    items = wm.parse(SAID, fake_complete(calls), NOW, "ru", PROJECTS, current_id="p1", labels=["Ирина"])
+    items = wm.parse(SAID, fake_complete(calls), NOW, "ru", PROJECTS)
     assert [i["kind"] for i in items] == ["remind", "task"]
     assert items[0]["due_at"] == at(16, 10).timestamp()           # the rules win over the model's 11:00
     assert items[0]["due"] == "2026-10-16T10:00+05:00"
     assert items[1]["due_at"] == at(15, 18).timestamp()
-    assert items[0]["project_id"] == "p1" and items[0]["project_words"] == ["Ирина"]   # a label of the current project
-    assert items[1]["project_id"] is None
+    assert [i["project_id"] for i in items] == [None, None]
     system, user, schema = calls[0]
     assert "2026-10-15T09:30" in user and "Thursday" in user and "UTC+05:00" in user
     assert "Портал дилера" in user and "Russian" in user
@@ -82,12 +81,10 @@ def test_whisper_two_items():
     assert schema["properties"]["items"]["items"]["required"] == ["kind", "title", "text", "due", "project_hint"]
 
 
-def test_project_by_name_and_by_label():
-    by_name = wm.match_project("отправить регламент по заявкам", PROJECTS, "p1", ["Ирина"])
+def test_project_by_name():
+    by_name = wm.match_project("отправить регламент по заявкам", PROJECTS)
     assert by_name["project_id"] == "p2" and by_name["words"] == ["заявкам"]
-    by_label = wm.match_project("позвонить Ирине", PROJECTS, "p1", ["Ирина"])
-    assert by_label["project_id"] == "p1" and by_label["words"] == ["Ирине"]
-    assert wm.match_project("позвонить Ирине", PROJECTS, "p2", []) is None
+    assert wm.match_project("позвонить Ирине", PROJECTS) is None
     assert wm.match_project("call about the dealer portal", [{"id": "e", "name": "Dealer portal"}])["project_id"] == "e"
 
 
@@ -160,7 +157,6 @@ def test_capture_live_words_use_a_two_second_window(tmp_path):
 def lib(app_module, monkeypatch, tmp_path):
     store = Store(root=str(tmp_path / "lib"), user="ba")
     monkeypatch.setattr(app_module, "library", store)
-    monkeypatch.setattr(app_module, "schedule_index", lambda project_id, force_material=None: None)
     store.ensure_default_project()
     return store
 
@@ -299,36 +295,6 @@ def test_scheduler_thread_runs_and_stops(lib):
         sched.stop()
 
 
-def test_whisper_to_question(client, lib):
-    pid = lib.current_project()["id"]
-    [w] = save(client, [{"kind": "task", "title": "Уточнить срок ответа дилеру", "text": "уточнить срок"}],
-               transcript="надо уточнить у клиента срок ответа дилеру")
-    out = client.post(f"/api/whispers/{w['id']}/to-question", json={}).get_json()
-    atom = lib.get_atom(out["atom_id"])
-    assert atom["type"] == "question" and atom["project_id"] == pid and out["label"].startswith("Q-")
-    assert atom["statement"] == "Уточнить срок ответа дилеру?"
-    [ev] = atom["evidence"]
-    assert ev["quote"] == "надо уточнить у клиента срок ответа дилеру"
-    source = lib.get_source(ev["source_id"])
-    assert source["kind"] == "note" and source["title"] == "Шепнуть"
-    assert source["id"] not in [s["id"] for s in lib.list_sources(pid)]          # hidden from Встречи
-    assert lib.get_whisper(w["id"])["atom_id"] == out["atom_id"] and out["whisper"]["atom_id"] == out["atom_id"]
-    # a second one goes into the same hidden source
-    [w2] = save(client, [{"kind": "note", "title": "Кто утверждает статус", "text": "кто"}], transcript="кто утверждает")
-    other = lib.create_project("Портал")
-    out2 = client.post(f"/api/whispers/{w2['id']}/to-question", json={"project_id": other["id"]}).get_json()
-    assert out2["project_id"] == other["id"] and out2["project_name"] == "Портал"
-    out3 = client.post(f"/api/whispers/{w['id']}/to-question", json={}).get_json()
-    assert lib.get_atom(out3["atom_id"])["evidence"][0]["source_id"] == source["id"]
-
-
-def test_to_question_uses_the_linked_project(client, lib):
-    linked = lib.create_project("Заявки")
-    [w] = save(client, [{"kind": "task", "title": "Спросить про дубли", "text": "дубли", "project_id": linked["id"]}])
-    out = client.post(f"/api/whispers/{w['id']}/to-question", json={}).get_json()
-    assert out["project_id"] == linked["id"]
-
-
 def test_whispers_absent_from_project_export_and_search(client, lib):
     pid = lib.current_project()["id"]
     save(client, [{"kind": "note", "title": "Секретная заметка про бюджет", "text": "бюджет", "project_id": pid}])
@@ -336,7 +302,7 @@ def test_whispers_absent_from_project_export_and_search(client, lib):
     assert "whispers" not in data["tables"]
     assert "бюджет" not in str(data)
     assert lib.search(pid, "бюджет") == [] or all(h["entity"] != "whisper" for h in lib.search(pid, "бюджет"))
-    assert lib.list_atoms(pid) == [] and lib.list_sources(pid) == []
+    assert lib.list_sources(pid) == []
 
 
 def test_soft_delete_keeps_the_audio(client, rec, lib, monkeypatch):

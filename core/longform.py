@@ -1,66 +1,17 @@
-"""Long recordings (over ~25 s) are cut into chunks by pyannote's voice activity detection before the speech
-model transcribes them. The speech package hands pyannote the file *path*, and pyannote then decodes it with torchcodec,
-which torchaudio 2.9+ requires and which fails without FFmpeg's shared libraries. We already decode
-audio through our own ffmpeg (gigaam.preprocess.load_audio), so hand pyannote the waveform instead."""
-from typing import List, Tuple
+"""Speech recognition of a whole file or of live pieces with GigaAM v4 (6.0).
 
+A file is cut where nobody speaks by GigaAM's own small voice detector (vad.ckpt, 5 MB, next to the models), then the
+pieces go through the model in batches. v4 and Multilingual v2 have two heads; we run only "e2e", the one that writes
+punctuation, capitals and digits.
 
-def segment_waveform(audio, sad_segments, sr, max_duration=22.0, min_duration=15.0,
-                     strict_limit_duration=30.0, new_chunk_threshold=0.2) -> Tuple[list, List[Tuple[float, float]]]:
-    """The speech package's chunking rules, given the speech segments: chunks of 15–22 s, hard-split over 30 s."""
-    segments = []
-    boundaries: List[Tuple[float, float]] = []
-    curr_duration = curr_start = curr_end = 0.0
+If the Apple GPU cannot run something the model needs, the work is redone on the CPU and stays there until the app
+restarts: slower, never lost.
+"""
+import logging
 
-    def flush(curr_start, curr_end, curr_duration):
-        if curr_duration > strict_limit_duration:
-            max_segments = int(curr_duration / strict_limit_duration) + 1
-            segment_duration = curr_duration / max_segments
-            curr_end = curr_start + segment_duration
-            for _ in range(max_segments - 1):
-                segments.append(audio[int(curr_start * sr):int(curr_end * sr)])
-                boundaries.append((curr_start, curr_end))
-                curr_start = curr_end
-                curr_end += segment_duration
-        segments.append(audio[int(curr_start * sr):int(curr_end * sr)])
-        boundaries.append((curr_start, curr_end))
-
-    for segment in sad_segments.get_timeline().support():
-        start = max(0, segment.start)
-        end = min(len(audio) / sr, segment.end)
-        if curr_duration == 0.0:
-            curr_start = start
-        elif curr_duration > new_chunk_threshold and (
-                curr_duration + (end - curr_end) > max_duration or curr_duration > min_duration):
-            flush(curr_start, curr_end, curr_duration)
-            curr_start = start
-        curr_end = end
-        curr_duration = curr_end - curr_start
-    if curr_duration > new_chunk_threshold:
-        flush(curr_start, curr_end, curr_duration)
-    return segments, boundaries
-
-
-def segment_audio_file(wav_file, sr, device="cpu", **kwargs):
-    """Drop-in for gigaam.vad_utils.segment_audio_file that never asks pyannote to open the file."""
-    import gigaam.vad_utils as vu
-    if isinstance(device, str):
-        import torch
-        device = torch.device(device)
-    audio = vu.load_audio(wav_file)
-    pipeline = vu.get_pipeline(device)
-    speech = pipeline({"waveform": audio.unsqueeze(0).float().cpu(), "sample_rate": sr})
-    return segment_waveform(audio, speech, sr, **kwargs)
-
-
-def install():
-    """Replace the speech package's version; transcribe_longform looks the function up at call time."""
-    try:
-        import gigaam.vad_utils as vu
-    except Exception:          # pyannote missing: longform is unavailable anyway
-        return False
-    vu.segment_audio_file = segment_audio_file
-    return True
+HEAD = "e2e"
+log = logging.getLogger("dictum.asr")
+gpu_failed = False             # the Apple GPU failed once in this run: models load on the CPU from now on
 
 
 def release_device_memory(device):
@@ -68,10 +19,13 @@ def release_device_memory(device):
     handed out; over a thousand batches of different lengths that cache outgrew a 16 GB Mac."""
     import torch
     kind = getattr(device, "type", str(device))
-    if kind == "mps" and hasattr(torch, "mps"):
-        torch.mps.empty_cache()
-    elif kind == "cuda":
-        torch.cuda.empty_cache()
+    try:
+        if kind == "mps" and hasattr(torch, "mps"):
+            torch.mps.empty_cache()
+        elif kind == "cuda":
+            torch.cuda.empty_cache()
+    except RuntimeError:           # housekeeping must never cost a transcription
+        log.warning("Could not release the GPU's cache", exc_info=True)
 
 
 def batches_by_length(chunks, batch_size):
@@ -81,39 +35,62 @@ def batches_by_length(chunks, batch_size):
     return [order[i:i + batch_size] for i in range(0, len(order), batch_size)]
 
 
-def transcribe_chunks(model, chunks, batch_size=16, progress=None, word_timestamps=False):
-    """Run the model over waveform chunks and return [(text, words)] in the chunks' order."""
+def _run_batch(model, chunks):
+    """[text] for one batch of waveforms."""
     import torch
     from gigaam.utils import AudioDataset
+    wav_pad, wav_lens = AudioDataset.collate(chunks)
+    device = model._device
+    # The model computes its features in 32-bit whatever the encoder's precision is (gigaam.model.GigaAM.prepare_wav).
+    encoded, lengths = model.forward(wav_pad.to(device=device, dtype=torch.float32), wav_lens.to(device))
+    return [text for text, _words in model._decode_head(model.heads[HEAD], model.decodings[HEAD], encoded, lengths)]
+
+
+def transcribe_chunks(model, chunks, batch_size=16, progress=None):
+    """Run the model over waveform chunks and return their texts in the chunks' order."""
+    global gpu_failed
+    import torch
+    from core import usage
     results = [None] * len(chunks)
     done = 0
     with torch.inference_mode():
         for batch in batches_by_length(chunks, batch_size):
-            wav_pad, wav_lens = AudioDataset.collate([chunks[i] for i in batch])
-            wav_pad = wav_pad.to(model._device).to(model._dtype)
-            wav_lens = wav_lens.to(model._device)
-            encoded, encoded_len = model.forward(wav_pad, wav_lens)
-            for i, decoded in zip(batch, model._decode(encoded, encoded_len, wav_lens, word_timestamps)):
-                results[i] = decoded
-            del wav_pad, wav_lens, encoded, encoded_len
+            pieces = [chunks[i] for i in batch]
+            try:
+                texts = _run_batch(model, pieces)
+            except (RuntimeError, NotImplementedError):
+                if getattr(model._device, "type", "") != "mps":
+                    raise
+                log.exception("Speech recognition failed on the Apple GPU; going on with the CPU")
+                gpu_failed = True
+                model.to("cpu")
+                release_device_memory("mps")
+                texts = _run_batch(model, pieces)
+            for i, text in zip(batch, texts):
+                results[i] = text
             release_device_memory(model._device)
             done += len(batch)
             if progress:
                 progress(done, len(chunks))
-    from core import usage
     usage.record("asr", seconds=usage.audio_seconds(chunks))   # every pass: files, channels, live windows, whispers
     return results
 
 
-def transcribe_longform(model, wav_file, progress=None, word_timestamps=False):
-    """The speech package's transcribe_longform with the VAD fed a waveform and the device cache released
-    after every batch. Returns [{start, end, text, words}]."""
+def split_long(samples):
+    """[(start in seconds, piece)] of one waveform (floats, 16 kHz), cut at pauses into what the model takes at once."""
+    from core.live import split_at_pauses
+    from core.recorder import SAMPLE_RATE
+    levels = (samples.clamp(-1, 1) * 32767).short().numpy()
+    return [(at / SAMPLE_RATE, samples[at:at + len(piece)]) for at, piece in split_at_pauses(levels)]
+
+
+def transcribe_file(model, path, vad_path, progress=None):
+    """A recording of any length → [{start, end, text}], without the pieces where nothing was said."""
+    import torch
     from gigaam.preprocess import SAMPLE_RATE
-    chunks, bounds = segment_audio_file(wav_file, SAMPLE_RATE, device=model._device)
-    if not chunks:
-        return []
-    out = []
-    for (start, end), (text, words) in zip(bounds, transcribe_chunks(model, chunks, progress=progress, word_timestamps=word_timestamps)):
-        out.append({"start": round(start, 3), "end": round(end, 3), "text": text,
-                    "words": [{"text": w.text, "start": round(w.start + start, 3), "end": round(w.end + start, 3)} for w in (words or [])]})
-    return out
+    from gigaam.vad_utils import segment_audio_file
+    # The detector is tiny: on the CPU it takes about a second per ten minutes and never competes for the GPU.
+    chunks, bounds = segment_audio_file(path, SAMPLE_RATE, device=torch.device("cpu"), vad_model_path=vad_path)
+    texts = transcribe_chunks(model, chunks, progress=progress) if chunks else []
+    return [{"start": round(start, 3), "end": round(end, 3), "text": text.strip()}
+            for (start, end), text in zip(bounds, texts) if text and text.strip()]

@@ -50,10 +50,9 @@ def _value(d, key):
 
 def test_windows_strings_exist_in_both_languages():
     ru, en = _dict("ru"), _dict("en")
-    for key in ("lib.reveal_win", "set.sto.placeholder_win", "tut.whisper_d_win", "set.k.needs_mod_win",
+    for key in ("set.sto.placeholder_win", "tut.whisper_d_win", "set.k.needs_mod_win",
                 "live.after_stop", "live.catching_up"):
         assert f'"{key}":' in ru and f'"{key}":' in en, key
-    assert "Проводник" in _value(ru, "lib.reveal_win") and "Explorer" in _value(en, "lib.reveal_win")
     # shown on every platform, so the key comes in as a variable (comboLabel) instead of a hard-coded ⌘ glyph
     for key in ("shell.record_tip", "set.theme_hint", "nt.b", "nt.i"):
         for d in (ru, en):

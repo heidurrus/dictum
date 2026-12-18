@@ -4,6 +4,7 @@
   import Page from "../components/Page.svelte";
   import LocalModel from "../components/LocalModel.svelte";
   import SettingsModels from "../components/SettingsModels.svelte";
+  import SettingsMcp from "../components/SettingsMcp.svelte";
   import SettingsStorage from "../components/SettingsStorage.svelte";
   import SettingsHotkeys from "../components/SettingsHotkeys.svelte";
   import Icon from "../components/Icon.svelte";
@@ -12,7 +13,7 @@
   import { LANGS } from "../lib/i18n.js";
   import { DEFAULT_HOTKEYS, comboLabel } from "../lib/hotkeys.js";
   import { cap, loadMics } from "../lib/capture.svelte.js";
-  import { app, t, go, setLang, setTheme, currentProject, loadProjects, switchProject, toast, analysisOn } from "../lib/state.svelte.js";
+  import { app, t, go, setLang, setTheme, currentProject, loadProjects, switchProject, toast } from "../lib/state.svelte.js";
 
   let s = $state(null);              // server settings payload
   let projectName = $state("");
@@ -43,11 +44,6 @@
     try { await api(`/api/projects/${p.id}`, { method: "PATCH", body: changes }); await loadProjects(); }
     catch (err) { toast(err.message, { kind: "danger" }); projectName = p.name; }
   }
-  const effectiveQuotes = $derived.by(() => {
-    const p = currentProject();
-    const q = p?.jira_quotes || "auto";
-    return q === "auto" ? (p?.local_only ? "link" : "full") : q;
-  });
   function exportProject() {
     const p = currentProject();
     saveUrl(`/api/projects/${p.id}/export.zip`, `${p.name}.rwproject.zip`.replace(/[\\/:*?"<>|]/g, ""));
@@ -67,27 +63,15 @@
   }
 
   // ── sections ──
-  const ALL = [["project", "cube"], ["models", "spark"], ["privacy", "lock"], ["storage", "folder"], ["record", "mic"],
-               ["jira", "jira"], ["keys", "bolt"], ["interface", "sun"], ["system", "info"]];
-  // Business analysis off (5.0.4): the Jira section and the project's requirement settings are not shown.
-  const ba = $derived(analysisOn());
-  const sections = $derived(ALL.filter(([id]) => (id !== "project" && id !== "privacy" || currentProject()) && (id !== "jira" || ba)));
+  const ALL = [["project", "cube"], ["mcp", "spark"], ["models", "wave"], ["privacy", "lock"], ["storage", "folder"], ["record", "mic"],
+               ["keys", "bolt"], ["interface", "sun"], ["system", "info"]];
+  const sections = $derived(ALL.filter(([id]) => id !== "project" && id !== "privacy" || currentProject()));
   const sec = $derived(sections.some(([id]) => id === app.route.section) ? app.route.section : sections[0][0]);
 
   // ── Запись ──
   $effect(() => { if (sec === "record") loadMics(); });
   let silenceDraft = $state(10);
   $effect(() => { if (s && s.silence_stop_minutes) silenceDraft = s.silence_stop_minutes; });
-
-  // ── Jira (read here; the connection card with sign-in and the target lives on Выгрузка) ──
-  let jira = $state(null);
-  $effect(() => {
-    if (sec !== "jira") return;
-    const pid = app.currentProjectId;
-    Promise.all([api("/api/jira/status").catch(() => ({ connected: false })),
-                 pid ? api(`/api/projects/${pid}/jira/target`).catch(() => ({ target: null })) : { target: null }])
-      .then(([st, tg]) => (jira = { connected: st.connected, target: tg.target }));
-  });
 
   // ── Система ──
   let dataDir = $state("");
@@ -103,7 +87,7 @@
   ] : []);
 
   const back = $derived(app.returnTo && app.returnTo.name !== "settings" ? app.returnTo : null);
-  const backName = $derived(back ? t("nav." + ({ backlog: "decomposition", transcript: "meetings", home: "meetings" }[back.name] || back.name)) : "");
+  const backName = $derived(back ? t("nav." + ({ transcript: "meetings", home: "meetings" }[back.name] || back.name)) : "");
 </script>
 
 <Page title={t("set.title")} sub={t("set.sub")} crumb={backName} crumbPath={back?.hash || ""} card={false}>
@@ -113,6 +97,7 @@
         <button class="node cat" data-section={id} aria-current={sec === id ? "page" : undefined} onclick={() => go("/settings/" + id)}>
           <Icon name={icon} size={18} /> <span class="trunc">{t("set.cat." + id)}</span></button>
       {/each}
+      <button class="node cat" data-section="skills" onclick={() => go("/skills")}><Icon name="skills" size={18} /> <span class="trunc">{t("nav.skills")}</span></button>
     </nav>
     <div class="setcards scroll" data-section={sec}>
       <h2 class="sec-title">{t("set.cat." + sec)}</h2>
@@ -125,11 +110,6 @@
                    onblur={() => projectName.trim() && projectName.trim() !== currentProject().name && updateProject({ name: projectName.trim() })}
                    onkeydown={e => e.key === "Enter" && e.currentTarget.blur()} />
           </div>
-          <label class="row">
-            <span class="l"><b>{t("set.analysis")}</b><small>{t(ba ? "set.analysis_hint" : "set.analysis_hint_off")}</small></span>
-            <input type="checkbox" class="switch analysis" checked={ba} aria-label={t("set.analysis")}
-                   onchange={e => updateProject({ analysis: e.currentTarget.checked })} />
-          </label>
           <div class="row">
             <span class="l"><b>{t("set.out_lang")}</b><small>{t("set.out_lang_hint")}</small></span>
             <div class="seg out-lang" role="group" aria-label={t("set.out_lang")}>
@@ -138,21 +118,6 @@
               {/each}
             </div>
           </div>
-          {#if ba}
-          <label class="row">
-            <span class="l"><b>{t("set.auto_extract")}</b><small>{t("set.auto_extract_hint")}</small></span>
-            <input type="checkbox" class="switch" checked={currentProject().auto_extract !== false}
-                   onchange={e => updateProject({ auto_extract: e.currentTarget.checked })} />
-          </label>
-          <div class="row">
-            <span class="l"><b>{t("set.jira_quotes")}</b><small>{t("set.jira_quotes_hint." + effectiveQuotes)}</small></span>
-            <div class="seg jira-quotes" role="group" aria-label={t("set.jira_quotes")}>
-              {#each ["auto", "full", "link", "none"] as q (q)}
-                <button aria-pressed={(currentProject().jira_quotes || "auto") === q} onclick={() => updateProject({ jira_quotes: q })}>{t("set.jq." + q)}</button>
-              {/each}
-            </div>
-          </div>
-          {/if}
         </div>
         <div class="setcard card-m">
           <h3>{t("set.project_file")}</h3><p class="d">{t("set.project_file_hint")}</p>
@@ -162,6 +127,9 @@
               <input type="file" accept=".zip" class="visually-hidden" onchange={importProject} /></label>
           </div>
         </div>
+
+      {:else if sec === "mcp"}
+        <SettingsMcp />
 
       {:else if sec === "models" && s}
         <SettingsModels {s} {save} />
@@ -189,10 +157,10 @@
         </div>
         <div class="setcard card-m">
           <h3>{t("set.pr.leaves")}</h3><p class="d">{t("set.pr.leaves_d")}</p>
-          {#each ["asr", "local", "index", "claude", ...(ba ? ["jira"] : [])] as p (p)}
+          {#each ["asr", "local", "claude", "mcp"] as p (p)}
             <div class="row provider-row" class:current={s && (p === s.llm_provider)}>
               <span class="l"><b>{t("set.pr.p." + p)}</b><small>{t("set.pr.s." + p)}</small></span>
-              {#if p === "claude" && currentProject().local_only}<span class="tag ok">{t("set.pr.off_here")}</span>
+              {#if (p === "claude" || p === "mcp") && currentProject().local_only}<span class="tag ok">{t("set.pr.off_here")}</span>
               {:else if s && p === s.llm_provider}<span class="tag accent">{t("set.m.active")}</span>{/if}
             </div>
           {/each}
@@ -215,11 +183,6 @@
             <span class="l"><b>{t("set.rec.live")}</b><small>{t("set.rec.live_d")}</small></span>
             <input type="checkbox" class="switch" checked={s.live_transcription} aria-label={t("set.rec.live")}
                    onchange={e => save({ live_transcription: e.currentTarget.checked })} />
-          </label>
-          <label class="row">
-            <span class="l"><b>{t("set.rec.questions")}</b><small>{t("set.rec.questions_d")}</small></span>
-            <input type="checkbox" class="switch" checked={s.live_questions} aria-label={t("set.rec.questions")}
-                   onchange={e => save({ live_questions: e.currentTarget.checked })} />
           </label>
           <div class="row">
             <span class="l"><b>{t("set.rec.silence")}</b>
@@ -251,20 +214,6 @@
               {/each}
             </div>
           </div>
-        </div>
-
-      {:else if sec === "jira"}
-        <div class="setcard card-m jira-card">
-          <h3>Jira</h3><p class="d">{t("set.jira.d")}</p>
-          {#if jira}
-            <div class="row first">
-              <span class="l"><b>{jira.target?.site_url ? jira.target.site_url.replace(/^https?:\/\//, "") : t("set.jira.no_site")}</b>
-                <small>{jira.target ? t("set.jira.target", { key: jira.target.project_key, name: jira.target.project_name || "" }) : t("set.jira.no_target")} ·
-                  {jira.connected ? t("set.jira.connected") : t("set.jira.disconnected")}</small></span>
-              <span class="tag" class:ok={jira.connected}>{jira.connected ? t("set.jira.connected") : t("set.jira.disconnected")}</span>
-              <button class="btn sm" onclick={() => go("/export")}>{t("set.jira.open")}</button>
-            </div>
-          {/if}
         </div>
 
       {:else if sec === "keys" && s}
@@ -306,7 +255,7 @@
           </div>
         </div>
         <div class="setcard card-m">
-          <h3>{t("set.cat.env")}</h3>
+          <h3>{t("set.cat.system")}</h3>
           {#each env as [name, value, ok] (name)}
             <div class="row"><span class="l"><b>{name}</b></span>
               <span class="status" class:ok class:danger={!ok}><Icon name={ok ? "check" : "warn"} size={12} /> {value}</span></div>

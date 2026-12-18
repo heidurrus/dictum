@@ -1,6 +1,6 @@
 <script>
   // The tips after the first run (5.0 C8, prototype-v5 tutorial()): a spotlight cut out over one element of the shell
-  // (#t-rec, #t-whisper, #t-list, #t-library, #t-ask) and a card next to it. Esc closes; it follows resizes.
+  // (#t-rec, #t-whisper, #t-list) and a card next to it. Esc closes; it follows resizes.
   import { onb, TUTORIAL } from "../lib/onboarding.svelte.js";
   import { app, t } from "../lib/state.svelte.js";
   import { DEFAULT_HOTKEYS, comboLabel } from "../lib/hotkeys.js";

@@ -13,11 +13,9 @@ writeFileSync(vttPath, "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v SPEAKER_00>�
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const page = await browser.newPage({ locale: "ru-RU", viewport: { width: 1280, height: 900 } });
 const errors = [];
-const EXPECTED_HTTP_ERRORS = [/\/summarize$/];   // no API key in the test profile → 400 by design
 page.on("pageerror", e => errors.push(e.message));
 page.on("response", r => {
-  if (r.status() >= 400 && !EXPECTED_HTTP_ERRORS.some(re => re.test(new URL(r.url()).pathname)))
-    errors.push(`${r.status()} ${r.url()}`);
+  if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
 });
 page.on("console", m => {
   // HTTP failures are tracked precisely above; anything else logged as an error fails the run.
@@ -34,9 +32,8 @@ await page.locator('input[type=file]').setInputFiles(vttPath);
 await page.getByText("Нужна карточка клиента до ответа").waitFor();
 if (!page.url().includes("/source/")) throw new Error("did not open the transcript: " + page.url());
 step("transcript import opens the transcript");
-// No API key in the test profile: the summary must fail with a clear, actionable message.
-await page.getByText(/API key|ключ/i).first().waitFor({ timeout: 10000 });
-step("summary without a key explains what to do");
+await page.locator(".recap .md", { hasText: "recap brief: 2 lines" }).waitFor({ timeout: 10000 });
+step("the recap is written at once");
 
 // Rename a speaker: the chip in the transcript follows.
 await page.getByRole("tab", { name: /^Участники/ }).click();
@@ -91,6 +88,26 @@ await page.locator('input[type=file]').setInputFiles(wavPath);
 await chip.filter({ hasText: /задач/ }).waitFor({ timeout: 10000 });
 await chip.filter({ hasText: "Готово" }).waitFor({ timeout: 30000 });
 step("status chip shows the transcription job, then Готово");
+
+// Cancel from the chip: the job goes, the meeting stays with its audio and can be transcribed again.
+await page.locator('input[type=file]').setInputFiles(wavPath);
+await chip.filter({ hasText: /задач/ }).waitFor({ timeout: 10000 });
+await chip.click();
+await page.locator(".jobs-pop").getByRole("button", { name: "Отменить" }).click();
+await chip.filter({ hasText: "Готово" }).waitFor({ timeout: 10000 });
+await page.keyboard.press("Escape");
+await page.locator(".item", { hasText: "Без расшифровки" }).click();
+await page.locator(".panel .tr-go").click();
+await page.locator(".item", { hasText: "Без расшифровки" }).waitFor({ state: "detached" });
+await chip.filter({ hasText: "Готово" }).waitFor({ timeout: 30000 });
+step("a cancelled transcription keeps the recording; Расшифровать runs it again");
+
+// Addresses of removed screens open Встречи.
+for (const gone of ["atoms", "document", "backlog", "export", "library", "ask"]) {
+  await page.goto(`${base}/#/${gone}`);
+  await page.getByRole("heading", { name: "Встречи", exact: true }).waitFor();
+}
+step("old addresses of removed screens open Встречи");
 
 // Language switch.
 await page.locator(".rail").getByRole("button", { name: "Настройки" }).click();

@@ -47,6 +47,7 @@ export async function pollJob(jobId, onUpdate, { interval = 700, signal } = {}) 
     if (job.progress_msg) job.progress_msg = translateProgress(job.progress_msg);
     if (onUpdate) onUpdate(job);
     if (job.status === "done") return job;
+    if (job.status === "cancelled") throw Object.assign(new ApiError("cancelled", 200, job), { cancelled: true });
     if (job.status === "error") throw new ApiError(job.error || "failed", 500, job);
     await sleep(interval);
   }

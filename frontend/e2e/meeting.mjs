@@ -32,7 +32,7 @@ for (const [lang, s] of Object.entries(L)) {
   const ctx = await browser.newContext({ locale: s.locale, viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   page.on("pageerror", e => errors.push(`${lang}: ${e.message}`));
-  page.on("response", r => { if (r.status() >= 400 && !/\/summarize$/.test(new URL(r.url()).pathname)) errors.push(`${lang}: ${r.status()} ${r.url()}`); });
+  page.on("response", r => { if (r.status() >= 400) errors.push(`${lang}: ${r.status()} ${r.url()}`); });
   const step = name => console.log(`✓ [${lang}]`, name);
 
   await page.goto(base + "/#/meetings");

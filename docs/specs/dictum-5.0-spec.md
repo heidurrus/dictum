@@ -1,3 +1,5 @@
+> History. 6.0 (December 2026) removed requirements, documents, the backlog, Jira, Ask and the Library; see `CHANGELOG.md`.
+
 # Dictum 5.0: implementation specification
 
 > **Status.** 5.0.0 shipped on 2026-10-15, built in sixteen increments (see `dictum-5.0-plan.md` for the log); this

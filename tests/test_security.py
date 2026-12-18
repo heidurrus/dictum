@@ -32,11 +32,11 @@ def test_origin_check(origin, ok):
 
 
 def test_request_with_local_host_is_served(client):
-    assert client.get("/models").status_code == 200
+    assert client.get("/health").status_code == 200
 
 
 def test_dns_rebinding_host_is_rejected(client):
-    res = client.get("/models", headers={"Host": "attacker.example:5000"})
+    res = client.get("/health", headers={"Host": "attacker.example:5000"})
     assert res.status_code == 403
 
 

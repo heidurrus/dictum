@@ -53,26 +53,19 @@ def test_sort_orders(client, lib):
     assert listing(client, sort="size").status_code == 400
 
 
-def test_people_atoms_and_tags(client, lib):
+def test_people_and_tags(client, lib):
     sid = upload(client, "Встреча.vtt", vtt(("SPEAKER_00", "Привет"), ("SPEAKER_01", "Карточка за две секунды"),
                                              ("SPEAKER_02", "Да"), ("SPEAKER_03", "Нет"), ("SPEAKER_04", "Может быть")))
     doc = upload(client, "Заметки.txt", "Просто текст без спикеров.")
     lib.rename_speaker(sid, "SPEAKER_03", "Ирина")
     lib.rename_speaker(sid, "SPEAKER_01", "Олег")
-    pid = lib.current_project()["id"]
-    a, b, c = lib.add_atoms(pid, [
-        {"type": "nfr", "statement": "2 секунды", "evidence": [{"source_id": sid, "segment_idx": 1, "quote": "две секунды"}]},
-        {"type": "functional", "statement": "Карточка", "evidence": [{"source_id": sid, "segment_idx": 1, "quote": "Карточка"}]},
-        {"type": "question", "statement": "Может?", "evidence": [{"source_id": sid, "segment_idx": 4, "quote": "Может"}]}])
-    lib.update_atom(c, status="rejected")
 
     rows = {s["id"]: s for s in listing(client).get_json()["sources"]}
     meet = rows[sid]
     assert meet["people"] == "Олег, Ирина, SPEAKER_00, SPEAKER_02"      # renamed first, at most 4
-    assert meet["atoms"] == 2                                            # the rejected one is not counted
-    assert meet["atom_count"] == 3 and meet["title"] == "Встреча"       # what the list returned before stays
+    assert meet["title"] == "Встреча"
     assert meet["tags"] == "import"                                      # a timed Teams/Zoom transcript
-    assert rows[doc]["tags"] == "text" and rows[doc]["people"] == "" and rows[doc]["atoms"] == 0
+    assert rows[doc]["tags"] == "text" and rows[doc]["people"] == ""
 
 
 def test_source_tag_mapping():

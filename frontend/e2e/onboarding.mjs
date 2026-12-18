@@ -1,8 +1,8 @@
 // First run (spec 5.0 C8): a fresh install opens on the onboarding → welcome → permissions (the fake answers granted
 // after a request; a reload resumes on the same step) → models (the fake completes a download in 2 s) → download
 // ("В фоне" in one language, waiting for "Готово" in the other) → discovery lists the two files of the fake's temp folder →
-// import them → done → "Показать подсказки" → five tips over #t-rec, #t-whisper, #t-list, #t-library, #t-ask → the shell
-// on Встречи with the imported meeting → a reload does not show the onboarding again. The tips come back from Help; Esc
+// import them → done → "Показать подсказки" → three tips over #t-rec, #t-whisper, #t-list → the shell
+// on Встречи with both files → a reload does not show the onboarding again. The tips come back from Help; Esc
 // closes them. Runs once per interface language (the fake server resets the first-run state in between).
 // Run: ONBOARDING=1 DICTUM_DATA_DIR=$(mktemp -d) python frontend/e2e/fake_llm_server.py 5312 &
 //      node frontend/e2e/onboarding.mjs http://127.0.0.1:5312
@@ -15,15 +15,15 @@ const L = {
   ru: { locale: "ru-RU", welcome: "Добро пожаловать в Dictum", start: "Начать", perms: "Разрешения", allowAll: "Разрешить всё",
         granted: "Разрешено", notGranted: "Не разрешено", next: "Далее", models: "Модели", machine: /(ГБ памяти)|(Отметили то)/,
         download: "Загрузить", running: "Готовим Dictum…", done: "Готово", background: "В фоне", checked: "Проверка моделей пройдена",
-        materials: "Материалы", add2: "Добавить 2 и продолжить", allSet: "Всё готово", tips: "Показать подсказки",
-        tipTitles: ["Записать встречу", "Шепнуть", "Встречи", "Материалы", "Спросить"], of: n => `${n} из 5`, nextTip: "Дальше",
+        materials: "Готовые записи", add2: "Добавить 2 и продолжить", allSet: "Всё готово", tips: "Показать подсказки",
+        tipTitles: ["Записать встречу", "Шепнуть", "Встречи"], of: n => `${n} из 3`, nextTip: "Дальше",
         lastTip: "Готово", meetings: "Встречи", help: "Справка и команды", helpTips: "Подсказки",
         files: null, meeting: "Звонок с дилером", material: "Регламент обработки заявок" },
   en: { locale: "en-US", welcome: "Welcome to Dictum", start: "Start", perms: "Permissions", allowAll: "Allow all",
         granted: "Allowed", notGranted: "Not allowed", next: "Next", models: "Models", machine: /(GB of memory)|(We picked)/,
         download: "Download", running: "Getting Dictum ready…", done: "Done", background: "In the background", checked: "Models verified",
-        materials: "Materials", add2: "Add 2 and continue", allSet: "All set", tips: "Show tips",
-        tipTitles: ["Record a meeting", "Whisper", "Meetings", "Materials", "Ask"], of: n => `${n} of 5`, nextTip: "Next",
+        materials: "Recordings you have", add2: "Add 2 and continue", allSet: "All set", tips: "Show tips",
+        tipTitles: ["Record a meeting", "Whisper", "Meetings"], of: n => `${n} of 3`, nextTip: "Next",
         lastTip: "Done", meetings: "Meetings", help: "Help and commands", helpTips: "Tips",
         files: ["Dealer call.wav", "Request handling policy.md"], meeting: "Dealer call", material: "Request handling policy" },
 };
@@ -81,65 +81,66 @@ for (const [lang, s] of Object.entries(L)) {
   step("Разрешить всё asks for each in turn and every row reads Разрешено");
   await page.locator(".onb-bot").getByRole("button", { name: s.next }).click();
 
-  // 3. Models: speech, language model (with the machine line), index model, Claude.
+  // 3. Models: speech, language model (with the machine line), Claude.
   await h1(s.models).waitFor();
   await page.locator(".lead", { hasText: s.machine }).waitFor();
-  await page.locator(".model.on", { hasText: "GigaAM" }).waitFor();
+  const speech = page.locator(".model[data-model]");
+  if (await speech.count() !== 2) throw new Error("two speech models expected");
+  await page.locator('.model.on[data-model="v4_rnnt"]').waitFor();
+  if (!first) await page.locator('.model[data-model="multilingual_v2_rnnt"]').click();      // the second one is optional
   await page.locator(".model", { hasText: "Claude" }).click();
   await page.locator(".key input[type=password]").waitFor();
   const llm = await json("/api/local-llm");
   await page.locator(".model", { hasText: llm.models.find(m => m.recommended).label }).click();
   if (await page.locator(".key input").count()) throw new Error("the key field stays without Claude chosen");
-  step("models: speech, language and index cards; Claude reveals the key field");
+  step("models: speech and language cards; Claude reveals the key field");
   await page.locator(".onb-bot").getByRole("button", { name: s.download }).click();
 
-  // 4. Download: three in a row (speech, index, language model).
+  // 4. Download: speech and the language model; on the second run the second speech model and the language model.
   await h1(s.running).waitFor();
-  if ((await page.locator(".dl-row").count()) !== 3) throw new Error("expected three downloads");
+  if ((await page.locator(".dl-row").count()) !== 2) throw new Error("expected two downloads");
   if (first) {
     await page.getByRole("button", { name: s.background }).click();
-    step("download: three progress bars; В фоне goes on while they run");
+    step("download: two progress bars; В фоне goes on while they run");
   } else {
     await h1(s.done).waitFor({ timeout: 20000 });
     await page.getByText(s.checked).waitFor();
-    step("download: three progress bars, then Готово with a check");
+    step("download: two progress bars, then Готово with a check");
     await page.locator(".onb-bot").getByRole("button", { name: s.next }).click();
   }
 
-  // 5. Materials: the two files of the fake's folder; import both.
+  // 5. Recordings: the two files of the fake's folder; import both.
   await h1(s.materials).waitFor();
   await page.locator(".disc", { hasText: s.meeting }).waitFor();
   if ((await page.locator(".disc").count()) !== 2) throw new Error("discovery must list exactly the two new files");
   for (const row of await page.locator(".disc input[type=checkbox]").all()) await row.check();
   await page.getByRole("button", { name: s.add2 }).click();
-  step("materials: two candidates listed and imported");
+  step("recordings: two candidates listed and imported");
 
-  // 6. Done: six cards, then the tips.
+  // 6. Done: five cards, then the tips.
   await h1(s.allSet).waitFor();
-  if ((await page.locator(".done-card").count()) !== 6) throw new Error("the done step needs six cards");
+  if ((await page.locator(".done-card").count()) !== 5) throw new Error("the done step needs five cards");
   if ((await json("/api/onboarding")).step !== 6) throw new Error("the step was not saved");
   await page.getByRole("button", { name: s.tips }).click();
 
-  // Tutorial: five tips over their targets, in order.
-  const targets = ["t-rec", "t-whisper", "t-list", "t-library", "t-ask"];
-  for (let i = 0; i < 5; i++) {
+  // Tutorial: three tips over their targets, in order.
+  const targets = ["t-rec", "t-whisper", "t-list"];
+  for (let i = 0; i < 3; i++) {
     const tip = page.locator(".tut .tip");
     await tip.locator("h4", { hasText: s.tipTitles[i] }).waitFor();
     await tip.getByText(s.of(i + 1), { exact: true }).waitFor();
     if ((await tip.getAttribute("data-target")) !== targets[i]) throw new Error(`tip ${i + 1} points at the wrong place`);
     if (!(await page.locator("#" + targets[i]).count())) throw new Error(`#${targets[i]} is missing in the shell`);
     if (!(await page.locator(".tut .spot").count())) throw new Error(`tip ${i + 1} has no spotlight`);
-    await tip.getByRole("button", { name: i < 4 ? s.nextTip : s.lastTip, exact: true }).click();
+    await tip.getByRole("button", { name: i < 2 ? s.nextTip : s.lastTip, exact: true }).click();
   }
   await page.locator(".tut").waitFor({ state: "detached" });
-  step("tutorial: five tips over #t-rec, #t-whisper, #t-list, #t-library, #t-ask");
+  step("tutorial: three tips over #t-rec, #t-whisper, #t-list");
 
   await page.getByRole("heading", { name: s.meetings, exact: true }).waitFor();
   await page.locator(".item", { hasText: s.meeting }).first().waitFor();
-  const pid = (await json("/api/projects")).current_project_id;
-  const mats = (await json(`/api/projects/${pid}/materials`)).materials;
-  if (!mats.some(m => m.title.includes(s.material))) throw new Error("the document did not land in Материалы");
-  step("the shell opens on Встречи with the imported meeting; the document is a material");
+  await page.locator(".item", { hasText: s.material }).first().waitFor();
+  step("the shell opens on Встречи with the imported recording and text");
 
   await page.reload();
   await page.getByRole("heading", { name: s.meetings, exact: true }).waitFor();

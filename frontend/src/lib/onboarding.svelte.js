@@ -4,14 +4,14 @@ import { api } from "./api.js";
 import { go } from "./state.svelte.js";
 
 export const STEPS = 6;
-export const TUTORIAL = ["rec", "whisper", "list", "library", "ask"];      // tut.<id>, target #t-<id>
+export const TUTORIAL = ["rec", "whisper", "list"];      // tut.<id>, target #t-<id>
 
 export const onb = $state({
   loaded: false,
-  done: true,               // until the server says otherwise: a failed request must not trap the BA in the onboarding
+  done: true,               // until the server says otherwise: a failed request must not trap anyone in the onboarding
   step: 1,
   downloads: [],            // [{kind: "asr" | "llm", id, label, size, status: queued|downloading|done|error, done, total, error}]
-  tutorial: 0,              // 1…5 while the tips are shown
+  tutorial: 0,              // 1…3 while the tips are shown
 });
 
 export async function loadOnboarding() {
@@ -45,7 +45,7 @@ export function startTutorial() {
   onb.tutorial = 1;
 }
 
-// ── downloads: one after another (speech, index, language model), through the routes Settings uses ─────────────
+// ── downloads: one after another (speech, language model), through the routes Settings uses ─────────────
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let running = false;
 

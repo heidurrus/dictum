@@ -5,7 +5,7 @@ Spec refs:
   crash keeps everything captured so far). The WAV header is rewritten on every
   write, so the file on disk is always a valid, playable WAV.
 - D-11 / FR-SRC-01 AC6: mic and system audio are kept as separate files (the mic
-  is the BA); a mixed file is produced only for playback.
+  is the user); a mixed file is produced only for playback.
 - Gap #23 / FR-SRC-01 AC3, AC5: per-channel errors are exposed while recording.
 
 Audio sources are injected, so capture backends can differ per OS (WASAPI
@@ -59,18 +59,6 @@ def wav_duration(path):
         return r.getnframes() / float(r.getframerate() or SAMPLE_RATE)
 
 
-def speech_bounds(path, window=0.02, rel_threshold=0.1):
-    """(start, end) seconds of the audible part of a short mono 16-bit WAV, or None if silent.
-
-    Used when speech recognition returns text without timestamps (short clips),
-    so the segment still starts where the speech does, not at 0.
-    """
-    with wave.open(path, "rb") as r:
-        rate = r.getframerate() or SAMPLE_RATE
-        audio = np.frombuffer(r.readframes(r.getnframes()), dtype="<i2")
-    return speech_bounds_samples(audio, rate, window, rel_threshold)
-
-
 def _frame_rms(audio, rate, window):
     n = max(1, int(rate * window))
     audio = np.asarray(audio).astype(np.float32)
@@ -81,7 +69,7 @@ def _frame_rms(audio, rate, window):
 
 
 def speech_bounds_samples(audio, rate=SAMPLE_RATE, window=0.02, rel_threshold=0.1):
-    """speech_bounds for samples already in memory (mono int16): (start, end) seconds, or None if silent."""
+    """(start, end) seconds of the speech in these samples (mono int16), or None if silent."""
     rms = _frame_rms(audio, rate, window)
     if rms is None:
         return None
@@ -92,7 +80,7 @@ def speech_bounds_samples(audio, rate=SAMPLE_RATE, window=0.02, rel_threshold=0.
 
 
 def last_silence(audio, rate=SAMPLE_RATE, window=0.02, rel_threshold=0.1, min_gap=0.3):
-    """Sample index in the middle of the last pause (at least `min_gap` s of frames below the speech_bounds
+    """Sample index in the middle of the last pause (at least `min_gap` s of frames below the speech_bounds_samples
     threshold) that has speech before it, or None when the speech runs without a pause."""
     rms = _frame_rms(audio, rate, window)
     if rms is None or rms.max() <= 0:

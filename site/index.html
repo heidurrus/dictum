@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
 <title>Dictum</title>
-<meta name="description" content="Dictum records any meeting on your Mac, transcribes it on your machine and turns the talk into recaps, requirements, documents and tickets.">
+<meta name="description" content="Dictum records any meeting on your Mac, transcribes it on your machine and lets Claude, Cursor and other AI apps read it.">
 <meta property="og:title" content="Dictum">
-<meta property="og:description" content="The meeting, on record. Records any call, transcribes on your machine, turns talk into work.">
+<meta property="og:description" content="The meeting, on record. Records any call, transcribes on your machine, and your AI apps can read it.">
 <meta property="og:url" content="https://getdictum.app/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Crect width='1024' height='1024' rx='224' fill='%23245E92'/%3E%3Cg stroke='%23fff' stroke-width='60' stroke-linecap='round' fill='none'%3E%3Cline x1='208' y1='424' x2='208' y2='600'/%3E%3Cline x1='304' y1='352' x2='304' y2='672'/%3E%3Cline x1='400' y1='388' x2='400' y2='636'/%3E%3Cline x1='496' y1='416' x2='816' y2='416'/%3E%3Cline x1='496' y1='512' x2='816' y2='512'/%3E%3Cline x1='496' y1='608' x2='816' y2='608'/%3E%3C/g%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -165,20 +165,9 @@
   .chip { font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--bg-2); color: var(--ink-2); }
   .chip.on { background: var(--blue-soft); color: var(--blue-ink); }
   .styles { display: flex; gap: 8px; flex-wrap: wrap; }
-  .req { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff; }
-  .req .k { font-size: 11px; font-weight: 700; color: var(--blue-2); letter-spacing: .04em; }
-  .req q { display: block; color: var(--ink-3); font-size: 12px; margin-top: 4px; }
-  .req q::before { content: "«"; } .req q::after { content: "»"; }
   .cite { font-size: 13px; background: var(--bg-2); border-radius: 12px; padding: 12px 14px; line-height: 1.5; }
   .cite sup { color: var(--blue-2); font-weight: 700; }
   .cite small { display: block; color: var(--ink-3); margin-top: 6px; font-size: 12px; }
-  .tickets { display: grid; gap: 8px; font-size: 13px; }
-  .tickets div { display: flex; align-items: center; gap: 10px; background: var(--bg-2); border-radius: 10px; padding: 9px 12px; }
-  .tickets .key { font: 600 11px/1 var(--mono); color: var(--blue-2); background: var(--blue-soft); padding: 4px 7px; border-radius: 6px; }
-  .tickets .tag { margin-left: auto; font-size: 11px; color: var(--ink-3); }
-  .graph { width: 100%; height: auto; display: block; }
-  .graph .n { animation: float 5s ease-in-out infinite; animation-delay: var(--f); transform-box: fill-box; transform-origin: center; }
-  @keyframes float { 50% { transform: translateY(-4px); } }
   .keys { display: inline-flex; gap: 6px; align-items: center; }
   .key { font: 600 12px/1 var(--mono); border: 1px solid var(--line); border-bottom-width: 3px; padding: 7px 9px; border-radius: 8px; color: var(--ink-2); background: #fff; animation: press 3s ease-in-out infinite; }
   .key:nth-child(2) { animation-delay: .12s; }
@@ -325,7 +314,7 @@
   <div class="finale" id="finale" hidden>
     <svg class="mark-lg" viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" rx="224" fill="#245E92"/><g stroke="#fff" stroke-width="60" stroke-linecap="round" fill="none"><line x1="208" y1="424" x2="208" y2="600"/><line x1="304" y1="352" x2="304" y2="672"/><line x1="400" y1="388" x2="400" y2="636"/><line x1="496" y1="416" x2="816" y2="416"/><line x1="496" y1="512" x2="816" y2="512"/><line x1="496" y1="608" x2="816" y2="608"/></g></svg>
     <h3>Or press one button.</h3>
-    <p>Dictum records any call on your Mac, transcribes it on your machine, and writes the recap, the requirements, the document and the tickets. No host. No policy. No tabs.</p>
+    <p>Dictum records any call on your Mac, transcribes it on your machine, writes the recap, and lets your AI find what was said. No host. No policy. No tabs.</p>
     <div class="btns">
       <button class="btn primary" id="meet" type="button">Meet Dictum</button>
       <button class="btn ghost" id="replay" type="button">Play it again</button>
@@ -361,15 +350,15 @@
   <section class="hero wrap">
     <svg class="mark-lg" viewBox="0 0 1024 1024" aria-hidden="true"><use href="#dictum-mark"/></svg>
     <h1><span class="w">The</span> <span class="w">meeting,</span> <span class="w">on</span> <span class="w">record.</span></h1>
-    <p class="sub">Records any call on your Mac. Transcribes on your machine. Turns the talk into requirements, documents and tickets.</p>
+    <p class="sub">Records any call on your Mac. Transcribes on your machine. Then your own Your AI can read it.</p>
     <div class="btns">
       <a class="btn primary" href="https://github.com/heidurrus/dictum/releases/latest">Download for Mac</a>
       <a class="btn secondary" href="https://github.com/heidurrus/dictum/releases/latest">Windows</a>
     </div>
     <p class="fine">Free. macOS 14.2 or later on Apple silicon, Windows 10 or later. <a href="https://github.com/heidurrus/dictum">Source on GitHub</a>.</p>
     <div class="hero-shot" id="hero-shot">
-      <div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Dictum · Discovery call · Contact-centre CRM</span></div>
-        <img class="shot" data-light="img/meeting-light.png" data-dark="img/meeting-dark.png" src="img/meeting-light.png" width="1440" height="900" alt="The meeting page in Dictum: the transcript on the left, the recap and the requirements on the right" fetchpriority="high"></div>
+      <div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Dictum · Spring launch · Planning</span></div>
+        <img class="shot" data-light="img/meeting-light.png" data-dark="img/meeting-dark.png" src="img/meeting-light.png" width="1440" height="900" alt="The meeting page in Dictum: the transcript on the left, notes in the middle, the recap on the right" fetchpriority="high"></div>
     </div>
   </section>
   <div class="hero-fade"></div>
@@ -401,16 +390,16 @@
   <section class="band" id="private">
     <div class="wrap two">
       <div class="mac rv d1" aria-hidden="true">
-        <div class="row"><b>Speech recognition</b><small>Built-in speech model, on this Mac</small><span class="st">local</span></div>
-        <div class="row"><b>Recaps and requirements</b><small>Gemma 4 12B, on this Mac</small><span class="st">local</span></div>
-        <div class="row"><b>Library index</b><small>Qwen3 Embedding, on this Mac</small><span class="st">local</span></div>
+        <div class="row"><b>Speech recognition</b><small>GigaAM v4, on this Mac</small><span class="st">local</span></div>
+        <div class="row"><b>Recaps and whispers</b><small>Gemma 4 12B, on this Mac</small><span class="st">local</span></div>
+        <div class="row"><b>AI apps over MCP</b><small>Read meetings when you connect them</small><span class="st no">can't see this project</span></div>
         <div class="row"><b>Cloud</b><small>Claude with your own key</small><span class="st no">off for this project</span></div>
         <div class="sum">Bytes that left this computer today: <b>0</b></div>
       </div>
       <div class="rv">
         <p class="eyebrow">Private</p>
         <h2>Transcribed on your Mac. Nothing leaves.</h2>
-        <p class="lead">Speech recognition runs on your machine with the built-in speech model, the best there is for Russian, plus a multilingual one. Recaps, requirements and answers come from a local model, Gemma 4 or Qwen 3, that Dictum downloads and runs for you. Mark a project local-only and the cloud is simply not an option for it.</p>
+        <p class="lead">Speech recognition runs on your machine with GigaAM v4, which understands Russian, English and both in one sentence. Recaps come from a local model, Gemma 4 or Qwen 3, that Dictum downloads and runs for you. Mark a project local-only and the cloud is simply not an option for it.</p>
         <div class="facts">
           <div class="fact"><b>Works offline</b><span>On a plane, at a client site, behind a corporate firewall.</span></div>
           <div class="fact"><b>Your key, if you want it</b><span>Claude for the heavy lifting, billed to you, never on by default.</span></div>
@@ -439,12 +428,8 @@
       <div class="gal" id="gal" tabindex="0" aria-label="Screens of Dictum, scroll sideways">
         <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Meetings</span></div><img class="shot" loading="lazy" data-light="img/meetings-light.png" data-dark="img/meetings-dark.png" src="img/meetings-light.png" width="1440" height="900" alt="Meetings home: the list of recordings and imports, a details panel with the recap"></div><figcaption class="cap"><b>Meetings</b><span>Every call, searchable, with its recap one click away.</span></figcaption></figure>
         <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Meeting</span></div><img class="shot" loading="lazy" data-light="img/meeting-light.png" data-dark="img/meeting-dark.png" src="img/meeting-light.png" width="1440" height="900" alt="A meeting page: transcript, notes and recap"></div><figcaption class="cap"><b>Meeting</b><span>Transcript, your notes and the recap side by side.</span></figcaption></figure>
-        <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Library</span></div><img class="shot" loading="lazy" data-light="img/library-light.png" data-dark="img/library-dark.png" src="img/library-light.png" width="1440" height="900" alt="The library as a graph of related materials with labels"></div><figcaption class="cap"><b>Library</b><span>Your materials as a graph, labels that assign themselves.</span></figcaption></figure>
-        <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Ask</span></div><img class="shot" loading="lazy" data-light="img/ask-light.png" data-dark="img/ask-dark.png" src="img/ask-light.png" width="1440" height="900" alt="Ask: a question answered with citations to the meeting and a material"></div><figcaption class="cap"><b>Ask</b><span>Answers with citations that open the exact line.</span></figcaption></figure>
         <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Whisper</span></div><img class="shot" loading="lazy" data-light="img/whisper-light.png" data-dark="img/whisper-dark.png" src="img/whisper-light.png" width="1440" height="900" alt="Whisper: a personal inbox of reminders, tasks and ideas said out loud"></div><figcaption class="cap"><b>Whisper</b><span>Say it, and it becomes a reminder, a task or a note.</span></figcaption></figure>
-        <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Requirements</span></div><img class="shot" loading="lazy" data-light="img/requirements-light.png" data-dark="img/requirements-dark.png" src="img/requirements-light.png" width="1440" height="900" alt="Requirements: typed statements with the quote each one came from"></div><figcaption class="cap"><b>Requirements</b><span>Typed, quoted, reviewed with the keyboard.</span></figcaption></figure>
-        <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Documents</span></div><img class="shot" loading="lazy" data-light="img/documents-light.png" data-dark="img/documents-dark.png" src="img/documents-light.png" width="1440" height="900" alt="A specification document built from the requirements"></div><figcaption class="cap"><b>Documents</b><span>An SRS or BRD that knows when it is out of date.</span></figcaption></figure>
-        <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Backlog</span></div><img class="shot" loading="lazy" data-light="img/backlog-light.png" data-dark="img/backlog-dark.png" src="img/backlog-light.png" width="1440" height="900" alt="The backlog: epics and stories ready for Jira"></div><figcaption class="cap"><b>Backlog</b><span>Stories with acceptance criteria, pushed to Jira.</span></figcaption></figure>
+        <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Settings · MCP</span></div><img class="shot" loading="lazy" data-light="img/mcp-light.png" data-dark="img/mcp-dark.png" src="img/mcp-light.png" width="1440" height="900" alt="Settings: Claude Desktop and Cursor connected to Dictum over MCP"></div><figcaption class="cap"><b>MCP</b><span>One button each for Claude, Cursor, VS Code and Codex.</span></figcaption></figure>
         <figure class="slide"><div class="win"><div class="tb" aria-hidden="true"><i></i><i></i><i></i><span>Settings · Models</span></div><img class="shot" loading="lazy" data-light="img/settings-light.png" data-dark="img/settings-dark.png" src="img/settings-light.png" width="1440" height="900" alt="Settings: speech and language model cards with what fits this machine"></div><figcaption class="cap"><b>Models</b><span>Pick what runs on your machine; Dictum downloads it.</span></figcaption></figure>
       </div>
       <div class="gal-nav">
@@ -460,8 +445,8 @@
     <div class="wrap">
       <div class="rv">
         <p class="eyebrow">Work</p>
-        <h2>From talk to work. Same afternoon.</h2>
-        <p class="lead">Dictum is built for the person who leaves the meeting with the homework. Everything it produces points back to the exact second someone said it.</p>
+        <h2>Said once. Found later.</h2>
+        <p class="lead">A meeting or a thought becomes text you can read, search and hand to your AI.</p>
       </div>
       <div class="tiles">
         <div class="tile w rv">
@@ -470,46 +455,19 @@
           <div class="ill styles"><span class="chip on">Brief</span><span class="chip">Bullets</span><span class="chip">Actions</span><span class="chip">+ your own style</span></div>
         </div>
         <div class="tile w rv d1">
-          <h3>Requirements with evidence.</h3>
-          <p>Functional, non-functional, risks, assumptions and open questions, each with the quote and the timestamp it came from. Review, merge, reject. Nothing invented.</p>
-          <div class="ill req"><span class="k">FR · reviewed</span><div>Incoming calls show the client card within 2 s, before the agent answers.</div><q>26:02 · the card has to come up in under two seconds</q></div>
-        </div>
-        <div class="tile rv">
-          <h3>Documents that stay current.</h3>
-          <p>An SRS, a BRD, a one-pager. Built from the reviewed requirements and marked out of date the moment a new meeting changes them.</p>
-          <div class="pic"><img class="shot" loading="lazy" data-light="img/documents-light.png" data-dark="img/documents-dark.png" src="img/documents-light.png" width="1440" height="900" alt=""></div>
-        </div>
-        <div class="tile rv d1">
-          <h3>Backlog, straight to Jira.</h3>
-          <p>Stories and acceptance criteria from the requirements, pushed to your board through a browser sign-in. Nothing stored in a keychain.</p>
-          <div class="ill tickets"><div><span class="key">CRM-41</span>Client card on ring<span class="tag">story</span></div><div><span class="key">CRM-42</span>Silent listen-in<span class="tag">story</span></div></div>
-        </div>
-        <div class="tile rv d2">
-          <h3>Ask the meetings.</h3>
-          <p>"What did the client say about response time?" Answers cite the source; a click opens the line in the transcript.</p>
-          <div class="ill cite">Under two seconds, measured from ring to card<sup>1</sup>; the lookup uses the PBX number<sup>2</sup>.<small>1 Discovery call, 26:02 · 2 Discovery call, 26:41</small></div>
+          <h3>Whisper. A voice inbox for yourself.</h3>
+          <p>Press <span class="keys" aria-label="Option Space"><span class="key">⌥</span><span class="key">space</span></span> from any app, say "remind me Friday to send Anna the photos", and it becomes a reminder. Tasks, notes and ideas land in your inbox.</p>
+          <div class="ill whisper"><span class="mic"><i></i></span><span class="out"><b>REMINDER · FRI 10:00</b>Send Anna the photos</span></div>
         </div>
         <div class="tile w rv">
-          <h3>A library that organises itself.</h3>
-          <p>Drop in the PDFs, the email threads, the old spec. Dictum indexes them on your machine, links what is related and files them under labels you create. New material lands under the right label on its own.</p>
-          <div class="ill">
-            <svg class="graph" viewBox="0 0 520 150" aria-hidden="true">
-              <g stroke="#C9CBDC" stroke-width="1.5"><line x1="110" y1="75" x2="230" y2="40"/><line x1="110" y1="75" x2="240" y2="112"/><line x1="230" y1="40" x2="360" y2="60"/><line x1="240" y1="112" x2="360" y2="60"/><line x1="360" y1="60" x2="460" y2="100"/><line x1="230" y1="40" x2="240" y2="112"/></g>
-              <g font-family="Inter, system-ui, sans-serif" font-size="11" fill="#121216">
-                <g class="n" style="--f:0s"><circle cx="110" cy="75" r="22" fill="#D3E3FD"/><text x="110" y="79" text-anchor="middle" font-weight="600">Spec v2</text></g>
-                <g class="n" style="--f:-1s"><circle cx="230" cy="40" r="18" fill="#E6F4EA"/><text x="230" y="44" text-anchor="middle">Email</text></g>
-                <g class="n" style="--f:-2s"><circle cx="240" cy="112" r="20" fill="#FEF7E0"/><text x="240" y="116" text-anchor="middle">PBX API</text></g>
-                <g class="n" style="--f:-3s"><circle cx="360" cy="60" r="24" fill="#D3E3FD"/><text x="360" y="64" text-anchor="middle" font-weight="600">Discovery</text></g>
-                <g class="n" style="--f:-4s"><circle cx="460" cy="100" r="18" fill="#F3E8FD"/><text x="460" y="104" text-anchor="middle">Risks</text></g>
-              </g>
-              <g font-family="Inter, system-ui, sans-serif" font-size="10" fill="#7B7B88"><text x="6" y="14">labels · CRM · telephony · compliance</text></g>
-            </svg>
-          </div>
+          <h3>Ask your own AI.</h3>
+          <p>Connect Claude, Cursor, VS Code or Codex with one button. It finds the meeting, reads the transcript, your notes and your whispers, and says who said it and when. Read only.</p>
+          <div class="ill cite">Priya said the venue confirmed <b>14 March</b>, and Tom still owes the film crew's estimate<sup>1</sup>.<small>1 Spring launch · Planning, 01:46</small></div>
         </div>
         <div class="tile w rv d1">
-          <h3>Whisper. A voice inbox for yourself.</h3>
-          <p>Press <span class="keys" aria-label="Option Space"><span class="key">⌥</span><span class="key">space</span></span> from any app, say "remind me Friday to send Anna the PBX question", and it becomes a reminder. Tasks, notes and ideas land in a personal inbox, kept apart from the project.</p>
-          <div class="ill whisper"><span class="mic"><i></i></span><span class="out"><b>REMINDER · FRI 10:00</b>Send Anna the PBX question</span></div>
+          <h3>Notes next to the transcript.</h3>
+          <p>Write in Markdown while the call runs; it saves itself. Search finds the word in any form, in what was said and in what you wrote.</p>
+          <div class="ill styles"><span class="chip on">launch</span><span class="chip">launches</span><span class="chip">заявка</span><span class="chip">заявок</span></div>
         </div>
       </div>
     </div>
@@ -543,9 +501,9 @@
       <div class="sheet">
         <div class="cell rv"><div class="fig">14.2<small>macOS</small></div><b>Apple silicon</b><p>M1 to M4. 16 GB runs everything locally; 32 GB unlocks the larger Qwen models.</p><div class="chips"><span>Core Audio taps</span><span>Metal</span></div></div>
         <div class="cell rv d1"><div class="fig">10<small>Windows</small></div><b>64-bit, 10 or 11</b><p>A GPU speeds transcription up. It is not required.</p><div class="chips"><span>CUDA</span><span>CPU</span></div></div>
-        <div class="cell rv d2"><div class="fig" data-count="0.4" data-suffix=" GB">0.4<small>GB</small></div><b>Speech, on disk</b><p>The built-in speech model for Russian. The multilingual model is 2.2 GB. Speaker separation with pyannote.</p><div class="chips"><span>built-in speech</span><span>multilingual</span><span>pyannote</span></div></div>
+        <div class="cell rv d2"><div class="fig" data-count="0.5" data-suffix=" GB">0.5<small>GB</small></div><b>Speech, on disk</b><p>GigaAM v4 for Russian and English. Multilingual v2 adds 19 more languages in 1.6 GB. Speaker separation with pyannote.</p><div class="chips"><span>GigaAM v4</span><span>Multilingual v2</span><span>pyannote</span></div></div>
         <div class="cell rv"><div class="fig" data-count="5">5<small>local LLMs</small></div><b>Language models</b><p>Gemma 4 12B, Qwen 3.5 4B and 9B, Qwen 3.6 35B, Qwen 3.8 27B. Claude in the cloud with your own key.</p><div class="chips"><span>Gemma 4</span><span>Qwen 3.5</span><span>Qwen 3.6</span><span>Qwen 3.8</span><span>Claude</span></div></div>
-        <div class="cell rv d1"><div class="fig" data-count="0">0<small>accounts</small></div><b>No sign-up, no telemetry</b><p>No seat, no server, no usage sent anywhere. Jira and Confluence connect over a browser sign-in when you ask.</p><div class="chips"><span>Jira</span><span>Confluence</span><span>Word</span><span>Markdown</span><span>ZIP</span></div></div>
+        <div class="cell rv d1"><div class="fig" data-count="0">0<small>accounts</small></div><b>No sign-up, no telemetry</b><p>No seat, no server, no usage sent anywhere. AI apps connect over MCP when you ask.</p><div class="chips"><span>MCP</span><span>Markdown</span><span>ZIP</span></div></div>
         <div class="cell rv d2"><div class="fig" data-count="1">1<small>folder</small></div><b>Everything in one place</b><p>Recordings, transcripts, models and settings in one folder you can move, back up or delete. Project files travel between machines.</p><div class="chips"><span>~/Library/Application Support/Dictum</span></div></div>
       </div>
     </div>
@@ -595,9 +553,9 @@
   // The live line: types a sentence, holds, clears, types the next.
   (function () {
     var el = document.getElementById("live-line"); if (!el) return;
-    var lines = ["the card has to come up in under two seconds, otherwise they pick up without context",
-                 "supervisors must be able to listen in without the agent noticing",
-                 "we need the number from the PBX before the call connects"];
+    var lines = ["the venue confirmed the fourteenth of March, so we move the launch",
+                 "the balcony is for drinks only, dinner stays downstairs",
+                 "the speaker would like her talk filmed, do we know a crew?"];
     if (reducedMotion) { el.textContent = lines[0]; return; }
     var li = 0, ci = 0;
     function type() {

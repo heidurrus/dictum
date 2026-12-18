@@ -41,6 +41,19 @@ _install_stubs()
 os.environ["DICTUM_DATA_DIR"] = tempfile.mkdtemp(prefix="dictum-test-")
 
 
+def install_models(*ids, root=None):
+    """Empty files under the names of the speech models, so the app takes them for installed and downloads nothing."""
+    from core import asr_models
+    root = root or os.path.join(os.environ["DICTUM_DATA_DIR"], "models", "gigaam")
+    os.makedirs(root, exist_ok=True)
+    for model_id in ids or asr_models.BY_ID:
+        for path in asr_models.files_of(model_id, root):
+            open(path, "ab").close()
+
+
+install_models()
+
+
 @pytest.fixture()
 def app_module():
     import app as app_module
@@ -51,6 +64,32 @@ def app_module():
 def client(app_module):
     app_module.app.config["TESTING"] = True
     return app_module.app.test_client()
+
+
+@pytest.fixture()
+def lib(app_module, monkeypatch, tmp_path):
+    """A fresh library per test."""
+    from core.store import Store
+    store = Store(root=str(tmp_path / "lib"), user="ba")
+    monkeypatch.setattr(app_module, "library", store)
+    return store
+
+
+@pytest.fixture()
+def recording_app(app_module, monkeypatch):
+    """The app with two tone generators for a microphone and the system audio."""
+    from tests.test_recorder import tone_source
+    monkeypatch.setattr(app_module, "microphone_access", lambda: (True, None))
+    monkeypatch.setattr(app_module, "_mic_source", lambda idx: tone_source(1000))
+    monkeypatch.setattr(app_module, "_system_source", lambda: tone_source(2000))
+    monkeypatch.setattr(app_module, "_recorder", None)
+    monkeypatch.setitem(app_module._session, "source_id", None)
+    monkeypatch.setitem(app_module._session, "live", None)
+    yield app_module
+    with app_module._recorder_lock:
+        rec = app_module._recorder
+    if rec is not None and rec.recording:
+        rec.stop()
 
 
 def pytest_runtest_logreport(report):

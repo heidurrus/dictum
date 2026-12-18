@@ -89,7 +89,7 @@ def print_summary(app_module):
     print("  " + "-" * 40)
     print(f"  ffmpeg   : {'found' if app_module.FFMPEG_AVAILABLE else 'NOT FOUND — run Check & repair'}")
     print(f"  GPU      : {gpu}")
-    print(f"  HF token : {'set' if app_module.hf_token else 'not set — diarization and longform disabled'}")
+    print(f"  HF token : {'set' if app_module.hf_token else 'not set — telling speakers apart is off'}")
     print("  " + "-" * 40)
 
 
@@ -128,8 +128,8 @@ def start(slot, browser_mode, app_module=None, detect_hw=detect, plan_factory=bu
             try:
                 launch_app()
             except Exception as e:                      # shown on the starting page (the window has no console)
+                log("  Could not start the app:\n" + traceback.format_exc())   # logged first: the page polls the state
                 status.update(state="failed", error=f"{type(e).__name__}: {e}")
-                log("  Could not start the app:\n" + traceback.format_exc())
 
         threading.Thread(target=load, name="dictum-start", daemon=True).start()
         return None

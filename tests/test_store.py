@@ -151,17 +151,6 @@ def test_concurrent_writes(store):
     assert not errors and len(store.list_sources(p["id"])) == 60
 
 
-def test_attach_file(store, tmp_path):
-    p = store.create_project("P")
-    s = store.create_source(p["id"], "audio", "x")
-    f = tmp_path / "in.wav"
-    f.write_bytes(b"RIFF")
-    dest = store.attach_file(s, str(f), "original.wav")
-    assert os.path.dirname(dest) == store.source_dir(s) and f.exists()
-    dest2 = store.attach_file(s, str(f), "moved.wav", move=True)
-    assert os.path.exists(dest2) and not f.exists()
-
-
 def test_sources_cut_off_by_a_restart_can_be_transcribed_again(store):
     p = store.create_project("P")
     rec = store.create_source(p["id"], "recording", "Звонок")
@@ -199,7 +188,7 @@ def _v8_schema():
     return ddl
 
 
-def test_v8_database_migrates_to_v9(tmp_path):
+def test_v8_database_migrates(tmp_path):
     import sqlite3
     root = tmp_path / "lib"
     root.mkdir()
@@ -221,7 +210,7 @@ def test_v8_database_migrates_to_v9(tmp_path):
         version = c.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
     assert {"notes", "recap_style"} <= set(scols) and {"style", "through_idx"} <= set(mcols)
     assert mcols["style"]["notnull"] == 1 and mcols["style"]["dflt_value"] == "'brief'"
-    assert version == "9"
+    assert version == "10"
     old = store.summaries("s")
     assert list(old) == ["brief"] and old["brief"]["text"] == "## Итоги" and old["brief"]["through_idx"] is None
     assert store.notes("s") == ("", None)
@@ -249,7 +238,7 @@ def test_export_import_carries_notes_and_recap_styles(store, tmp_path):
     store.set_recap_style(s["id"], "actions")
     store.add_summary(s["id"], "claude", "m", "задачи", style="actions", through_idx=3)
     data = store.export_project(p["id"])
-    assert data["schema"] == 9
+    assert data["schema"] == 10
     other = Store(root=str(tmp_path / "other"), user="ba")
     other.import_project(data)
     assert other.notes(s["id"]) == ("- SLA 2 часа", "actions")

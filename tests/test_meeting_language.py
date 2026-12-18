@@ -1,6 +1,6 @@
-"""5.0.5: a meeting is in Russian or Multilingual instead of naming a speech model. The language is kept per project
-(arrives as Russian on old databases, round-trips through PATCH), Settings → Models maps each language to a model
-(the one model of earlier versions is carried over), and the record and import routes get the mapped model."""
+"""A meeting's language stands for a speech model (6.0): "ru" is GigaAM v4 (Russian and English), "multi" is Multilingual v2.
+It is kept per project (arrives as "ru" on old databases, round-trips through PATCH), and the record and import routes
+get the model of the language."""
 import io
 import sqlite3
 
@@ -8,7 +8,6 @@ import pytest
 
 from core import settings
 from core.store import Store, StoreError
-from tests.test_live import recording_app  # noqa: F401  (fixture)
 from tests.test_recorder import wait_for
 
 OLD_SCHEMA = """
@@ -56,7 +55,6 @@ def test_language_is_validated_and_audited(tmp_path):
 def lib(app_module, monkeypatch, tmp_path):
     store = Store(root=str(tmp_path / "lib"), user="ba")
     monkeypatch.setattr(app_module, "library", store)
-    monkeypatch.setattr(app_module, "schedule_index", lambda project_id, force_material=None: None)
     store.ensure_default_project()
     return store
 
@@ -79,53 +77,26 @@ def test_patch_round_trip(client, lib):
 
 # ── language → model ─────────────────────────────────────────────────────────
 
-def test_mapping_defaults_and_choices(prefs):
-    assert settings.asr_model_for("ru") == "v3_e2e_rnnt"
-    assert settings.asr_model_for("multi") == "multilingual_ctc"
-    assert settings.asr_model_for("xx") == "v3_e2e_rnnt"                # anything else is Russian
-    settings.save_settings({"asr_model_ru": "v3_e2e_ctc", "asr_model_multi": "multilingual_large_ctc"})
-    assert settings.asr_model_for("ru") == "v3_e2e_ctc"
-    assert settings.asr_model_for("multi") == "multilingual_large_ctc"
-    for key, value in (("asr_model_ru", "multilingual_ctc"), ("asr_model_multi", "v3_e2e_rnnt"), ("asr_model_ru", "gpt")):
-        with pytest.raises(ValueError):
-            settings.save_settings({key: value})
-    assert settings.save_settings({"asr_model_multi": ""})["asr_model_multi"] == ""        # back to the default
-    assert settings.asr_model_for("multi") == "multilingual_ctc"
+def test_mapping(prefs):
+    assert settings.asr_model_for("ru") == "v4_rnnt"
+    assert settings.asr_model_for("multi") == "multilingual_v2_rnnt"
+    assert settings.asr_model_for("xx") == settings.asr_model_for(None) == "v4_rnnt"
 
 
-def test_the_one_model_of_earlier_versions_is_carried_over_once(prefs):
-    data = settings.save_settings({"model": "multilingual_large_ctc"})
-    assert data["asr_model_multi"] == "multilingual_large_ctc" and data["asr_model_ru"] == ""
-    assert "model" not in data
-    data = settings.save_settings({"model": "v3_ctc"})                   # a choice exists: nothing changes
-    assert data["asr_model_ru"] == "" and data["asr_model_multi"] == "multilingual_large_ctc"
-
-
-def test_a_russian_model_is_carried_over_and_unknown_ones_are_ignored(prefs):
-    assert settings.save_settings({"model": "nope"})["asr_model_ru"] == ""
-    assert settings.save_settings({"model": "v3_ctc"})["asr_model_ru"] == "v3_ctc"
-    assert settings.asr_model_for("ru") == "v3_ctc"
-
-
-def test_settings_and_models_routes_show_the_mapping(client, prefs):
+def test_model_choices_of_earlier_versions_are_ignored(client, prefs, tmp_path):
+    (tmp_path / "settings.json").write_text('{"asr_model_ru": "v3_e2e_ctc", "model": "v2_rnnt", "llm_provider": "local"}')
     got = client.get("/settings").get_json()
-    assert got["asr_langs"] == {"ru": "v3_e2e_rnnt", "multi": "multilingual_ctc"} and got["asr_model_ru"] == ""
-    body = client.post("/settings", json={"model": "v2_rnnt"}).get_json()
-    assert body["asr_model_ru"] == "v2_rnnt" and body["asr_langs"]["ru"] == "v2_rnnt"
-    body = client.post("/settings", json={"asr_model_multi": "multilingual_large_ctc"}).get_json()
-    assert body["asr_langs"]["multi"] == "multilingual_large_ctc"
-    assert client.post("/settings", json={"asr_model_multi": "v1_ctc"}).status_code == 400
-    assert client.get("/api/asr/models").get_json()["langs"] == {"ru": "v2_rnnt", "multi": "multilingual_large_ctc"}
+    assert got["asr_langs"] == {"ru": "v4_rnnt", "multi": "multilingual_v2_rnnt"} and got["llm_provider"] == "local"
+    assert client.get("/api/asr/models").get_json()["langs"] == got["asr_langs"]
 
 
 # ── the routes get the meeting's model ───────────────────────────────────────
 
 @pytest.fixture()
-def spied(recording_app, monkeypatch, lib, prefs):  # noqa: F811
+def spied(recording_app, monkeypatch, lib, prefs):
     a = recording_app
     seen = {"live": [], "jobs": []}
     monkeypatch.setattr(a, "_start_live", lambda source, folder, opts, recorder: seen["live"].append(opts))
-    monkeypatch.setattr(a, "_start_live_questions", lambda source: None)
     monkeypatch.setattr(a, "_start_silence_watch", lambda source, folder, recorder: None)
     monkeypatch.setattr(a, "_start_transcription", lambda source, path, opts: seen["jobs"].append(opts) or "job-1")
     a.seen = seen
@@ -138,28 +109,27 @@ def _wait_audio(client):
 
 def test_a_multilingual_meeting_records_and_transcribes_with_the_multilingual_model(client, spied):
     a = spied
-    sid = client.post("/desktop-record/start", json={"model": "multilingual_ctc", "device": "cpu"}).get_json()["source_id"]
-    assert a.seen["live"][-1]["model_name"] == "multilingual_ctc"         # the live pass
+    sid = client.post("/desktop-record/start", json={"model": "multilingual_v2_rnnt", "device": "cpu"}).get_json()["source_id"]
+    assert a.seen["live"][-1]["model_name"] == "multilingual_v2_rnnt"         # the live pass
     _wait_audio(client)
-    r = client.post("/desktop-record/stop", json={"model": "multilingual_ctc", "device": "cpu"})
+    r = client.post("/desktop-record/stop", json={"model": "multilingual_v2_rnnt", "device": "cpu"})
     assert r.status_code == 200
-    assert a.seen["jobs"][-1]["model_name"] == "multilingual_ctc"         # the full pass
-    assert a.library.get_source(sid)["asr_model"] == "multilingual_ctc"   # the meeting remembers it
+    assert a.seen["jobs"][-1]["model_name"] == "multilingual_v2_rnnt"         # the full pass
+    assert a.library.get_source(sid)["asr_model"] == "multilingual_v2_rnnt"   # the meeting remembers it
 
 
 def test_a_client_that_sends_only_the_language_gets_the_mapped_model(client, spied):
     a = spied
-    settings.save_settings({"asr_model_multi": "multilingual_large_ctc"})
     client.post("/desktop-record/start", json={"asr_lang": "multi"})
-    assert a.seen["live"][-1]["model_name"] == "multilingual_large_ctc"
+    assert a.seen["live"][-1]["model_name"] == "multilingual_v2_rnnt"
     _wait_audio(client)
     client.post("/desktop-record/stop", json={})
 
 
 def test_import_transcribes_with_the_chosen_model(client, spied, monkeypatch):
     a = spied
-    for form, expected in (({"model": "multilingual_ctc"}, "multilingual_ctc"), ({"asr_lang": "multi"}, "multilingual_ctc"),
-                           ({"asr_lang": "ru"}, "v3_e2e_rnnt")):
+    for form, expected in (({"model": "multilingual_v2_rnnt"}, "multilingual_v2_rnnt"), ({"asr_lang": "multi"}, "multilingual_v2_rnnt"),
+                           ({"asr_lang": "ru"}, "v4_rnnt")):
         body = client.post("/transcribe", data={"audio": (io.BytesIO(b"RIFF"), "Call.wav"), **form},
                            content_type="multipart/form-data").get_json()
         assert a.seen["jobs"][-1]["model_name"] == expected

@@ -11,6 +11,10 @@ import uuid
 FINISHED_TTL_SECONDS = 3600
 
 
+class JobCancelled(Exception):
+    """Raised inside a job that the user cancelled, or that was dropped from the queue before it started."""
+
+
 class JobStore:
     def __init__(self, ttl=FINISHED_TTL_SECONDS, clock=time.monotonic):
         self._jobs = {}
@@ -19,7 +23,7 @@ class JobStore:
         self._clock = clock
 
     def create(self, kind=None, label=None):
-        """kind (transcribe, summarize, extract, document, backlog, jira, skill) and a human label
+        """kind (transcribe, summarize, import, data_move) and a human label
         let the status chip say what is running; neither changes how the job runs."""
         self.prune()
         job_id = str(uuid.uuid4())
@@ -28,10 +32,26 @@ class JobStore:
                                   "kind": kind, "label": label, "started_at": time.time()}
         return job_id
 
+    def request_stop(self, job_id):
+        """The user pressed Cancel: the job ends at its next progress report, which raises JobCancelled in it.
+        False when there is no such running job."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job["status"] != "processing":
+                return False
+            job["stop"] = True
+            return True
+
+    def stopping(self, job_id):
+        with self._lock:
+            return bool((self._jobs.get(job_id) or {}).get("stop"))
+
     def set_progress(self, job_id, pct, msg):
         with self._lock:
             job = self._jobs.get(job_id)
             if job is not None:
+                if job.get("stop"):
+                    raise JobCancelled(job_id)
                 job["progress"] = pct
                 job["progress_msg"] = msg
 
@@ -40,6 +60,8 @@ class JobStore:
         with self._lock:
             job = self._jobs.get(job_id)
             if job is not None:
+                if job.get("stop"):
+                    raise JobCancelled(job_id)
                 job["partial"] = job.get("partial", "") + text
 
     def finish(self, job_id, result):
@@ -53,7 +75,8 @@ class JobStore:
         with self._lock:
             job = self._jobs.get(job_id)
             if job is not None:
-                job.update(status="cancelled", progress_msg="Replaced by a newer request", finished_at=self._clock())
+                job.update(status="cancelled", finished_at=self._clock(),
+                           progress_msg="Cancelled" if job.get("stop") else "Replaced by a newer request")
 
     def fail(self, job_id, error):
         with self._lock:
@@ -87,10 +110,6 @@ class JobStore:
     def __len__(self):
         with self._lock:
             return len(self._jobs)
-
-
-class JobCancelled(Exception):
-    """Raised inside run() for a job that was dropped from the queue before it started."""
 
 
 class SerialQueue:

@@ -25,8 +25,8 @@ from core.recorder import SAMPLE_RATE, last_silence, speech_bounds_samples
 WAV_HEADER_BYTES = 44
 CHANNELS = ("mic", "sys")
 MAX_WINDOW = 60
-MAX_CHUNK_SECONDS = 20         # the speech model's short-form limit is ~25 s: longer cuts are split at pauses
-LABELS = {"mic": "BA", "sys": "OTHER"}
+MAX_CHUNK_SECONDS = 20         # the speech model takes up to 30 s at once: longer cuts are split at pauses
+LABELS = {"mic": "BA", "sys": "OTHER"}   # stored since 1.x: the UI shows them as Microphone / Others
 
 log = logging.getLogger("dictum.live")
 
@@ -46,7 +46,7 @@ class SpeechAsr:
         model = self._load(self.model_name, self.device)
         tensors = [torch.from_numpy(np.asarray(c, dtype=np.float32) / 32768.0) for c in chunks]
         try:
-            return [text for text, _ in longform.transcribe_chunks(model, tensors, batch_size=1)]
+            return longform.transcribe_chunks(model, tensors, batch_size=1)
         finally:
             longform.release_device_memory(model._device)
 

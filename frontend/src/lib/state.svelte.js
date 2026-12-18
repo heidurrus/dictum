@@ -16,28 +16,20 @@ function osLang() {
   return /^ru\b/i.test(l) ? "ru" : "en";
 }
 
-// 5.0 names of the rail items that still open a 4.x screen; the 4.x Sources and Overview addresses open Встречи.
-const ALIASES = { sources: "meetings", overview: "meetings", requirements: "atoms", documents: "document" };
+// The 4.x Sources and Overview addresses open Встречи, and so does everything removed in 6.0.
+const ALIASES = { sources: "meetings", overview: "meetings" };
 
 export function parseRoute(hash = location.hash) {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (ALIASES[parts[0]]) parts[0] = ALIASES[parts[0]];
-  // A meeting: #/meeting/<id> is the address; #/source/<id> (4.x and the atoms' links) opens the same page.
-  // #/meeting/<id>/notes (5.0.10) opens it at its Заметки (from Материалы, a search hit or an Ask citation).
+  // A meeting: #/meeting/<id> is the address; #/source/<id> (4.x) opens the same page.
+  // #/meeting/<id>/notes (5.0.10) opens it at its Заметки with the cursor in them; /seg/<n> at a line (links from the MCP server).
   if ((parts[0] === "meeting" || parts[0] === "source") && parts[1]) return { name: "transcript", id: parts[1], summarize: parts[2] === "summarize",
                                                   seg: parts[2] === "seg" ? Number(parts[3]) : null, notes: parts[2] === "notes" };
-  if (parts[0] === "document") return { name: "document", doc: parts[1] && parts[1] !== "new" ? parts[1] : null,
-                                       newKind: parts[1] === "new" ? parts[2] : null };
-  if (parts[0] === "backlog") return { name: "backlog" };
-  if (parts[0] === "export") return { name: "export" };
   if (parts[0] === "skills") return { name: "skills", skill: parts[1] || null };
-  if (parts[0] === "atoms") return { name: "atoms", source: parts[1] === "source" ? parts[2] : null,
-                                    atom: parts[1] === "atom" ? parts[2] : null };
   if (parts[0] === "settings") return { name: "settings", section: parts[1] || null };   // #/settings opens the first section
   if (parts[0] === "transcript") return { name: "transcript", id: null };
   if (parts[0] === "meetings") return { name: "meetings" };
-  if (parts[0] === "library") return { name: "library", id: parts[1] || null };
-  if (parts[0] === "ask") return { name: "ask" };
   if (parts[0] === "whisper") return { name: "whisper" };
   if (parts[0] === "onboarding") return { name: "onboarding" };
   return { name: "home" };            // resolved by the app: Встречи
@@ -50,27 +42,21 @@ export const app = $state({
   archivedProjects: [],
   currentProjectId: null,
   sources: [],
-  documents: [],            // the project's documents, for the sidebar
-  inspector: readPref("inspector", {}),     // screen → false when the BA closed its inspector
+  inspector: readPref("inspector", {}),     // screen → false when its inspector is closed
   inspectorOverlay: false,  // narrow windows: the inspector slides over the content
   palette: false,           // ⌘K
   lastSourceId: readPref("lastSource", null),
   device: { cuda: false, mps: false, gpu_name: null, desktop: false },
   health: null,
-  models: [],
-  options: readPref("asrOptions", { model: "v3_e2e_rnnt", device: "cpu", diarize: false, word_timestamps: false }),
+  options: readPref("asrOptions", { device: "cpu", diarize: false }),
   toasts: [],               // at most 2; they belong to the screen that raised them
-  status: null,             // per-step counts for the rail badges
   theme: readPref("theme", "auto"),
   // source id → { jobId, progress, message } for work started in this session
   jobs: {},
-  // source id → { jobId, progress, message } for atom extraction
-  extracting: {},
-  work: {},                 // other long jobs shown in the sidebar: key → { title, progress, message, path }
-  atomsVersion: 0,
+  asrMulti: false,          // Multilingual v2 is installed: meetings have a language to choose
   settings: null,           // GET /settings, loaded at boot (the hotkeys map lives there)
   jobsTick: 0,              // bumped when something started a job: the status chip polls at once
-  returnTo: null,           // {hash, name}: where Settings was opened from          // bumped when atoms change elsewhere, so open screens reload
+  returnTo: null,           // {hash, name}: where Settings was opened from
 });
 
 export const t = (key, vars) => translate(app.lang, key, vars);
@@ -81,13 +67,12 @@ export function go(path) {
 }
 window.addEventListener("hashchange", e => {
   const prev = app.route.name;
-  // Remember where Settings was opened from, so it can send the BA back (PM-26).
+  // Remember where Settings was opened from, to go back there (PM-26).
   if (parseRoute().name === "settings" && prev !== "settings") {
     app.returnTo = { hash: new URL(e.oldURL).hash.slice(1) || "/meetings", name: prev };
   }
   app.route = parseRoute();
   if (app.route.name !== prev) { app.toasts = []; app.inspectorOverlay = false; }   // toasts belong to the screen that raised them
-  loadStatus();
 });
 
 export function jobsTick() { app.jobsTick++; }
@@ -104,22 +89,6 @@ export function applyTheme() {
 export function isDark() {
   if (app.theme !== "auto") return app.theme === "dark";
   return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
-
-let statusTimer = null;
-export function loadStatus() {
-  clearTimeout(statusTimer);            // coalesce bursts of changes
-  statusTimer = setTimeout(async () => {
-    const pid = app.currentProjectId;
-    if (!pid) return;
-    try {
-      const [status, docs] = await Promise.all([api(`/api/projects/${pid}/status`),
-                                                api(`/api/projects/${pid}/documents`).catch(() => null)]);
-      if (pid !== app.currentProjectId) return;
-      app.status = status;
-      if (docs) app.documents = docs.documents;
-    } catch (_) { /* the sidebar state is optional */ }
-  }, 150);
 }
 
 export function inspectorOn(screen) { return app.inspector[screen] !== false; }
@@ -144,14 +113,13 @@ export function currentProject() {
   return app.projects.find(p => p.id === app.currentProjectId) || null;
 }
 
-// 5.0.4: business analysis can be switched off per project (Settings → Project). Off, the project is a meeting
-// recorder: the requirements, document, decomposition and Jira screens are hidden, nothing is deleted.
-export const analysisOn = () => currentProject()?.analysis !== false;
-// 5.0.5: a meeting is in Russian or Multilingual, remembered per project (the record panel and the import menu
-// preselect it, a pick there updates it); Settings → Модели chooses the speech model behind each language.
-export const ASR_LANG_DEFAULTS = { ru: "v3_e2e_rnnt", multi: "multilingual_ctc" };
-export const asrModelFor = lang => app.settings?.asr_langs?.[lang] || ASR_LANG_DEFAULTS[lang] || ASR_LANG_DEFAULTS.ru;
-export const projectAsrLang = () => (currentProject()?.asr_lang === "multi" ? "multi" : "ru");
+// The default speech model understands Russian and English. "multi" stands for Multilingual v2 (Kazakh, Kyrgyz, Uzbek and
+// other languages), remembered per project; the choice is shown only where that model is installed.
+export const asrModelFor = lang => app.settings?.asr_langs?.[lang] || { ru: "v4_rnnt", multi: "multilingual_v2_rnnt" }[lang] || "v4_rnnt";
+export const asrLangs = () => (app.asrMulti ? ["ru", "multi"] : ["ru"]);
+export const projectAsrLang = () => (app.asrMulti && currentProject()?.asr_lang === "multi" ? "multi" : "ru");
+// Which speech models are on disk decides whether there is a language to choose: asked at the start and after every change.
+export function noteAsrModels(st) { app.asrMulti = !!st?.models.some(m => m.langs === "multi" && m.installed); }
 export async function setProjectAsrLang(lang) {
   const p = currentProject();
   if (!p || (p.asr_lang || "ru") === lang) return;
@@ -159,9 +127,6 @@ export async function setProjectAsrLang(lang) {
   try { await api(`/api/projects/${p.id}`, { method: "PATCH", body: { asr_lang: lang } }); }
   catch (err) { toast(err.message, { kind: "danger" }); await loadProjects().catch(() => {}); }
 }
-
-export const BA_ROUTES = new Set(["atoms", "document", "backlog", "export"]);
-export const BA_PATHS = new Set(["/atoms", "/document", "/backlog", "/export"]);
 
 export async function loadProjects() {
   const body = await api("/api/projects?archived=1");
@@ -185,10 +150,7 @@ export async function switchProject(id) {
   await api(`/api/projects/${id}/current`, { method: "POST" });
   app.currentProjectId = id;
   app.sources = [];
-  app.documents = [];
   await loadSources();
-  app.status = null;
-  loadStatus();
   go("/meetings");
 }
 
@@ -216,7 +178,6 @@ export function toast(message, { action, onAction, kind = "info", ms } = {}) {
   const keep = action ? app.toasts.filter(x => !x.action) : app.toasts;
   app.toasts = [...keep, { id, message, action, onAction, kind }].slice(-2);
   setTimeout(() => dismissToast(id), ms);
-  loadStatus();                         // most toasts follow a change worth counting
 }
 
 export function rememberSource(id) {

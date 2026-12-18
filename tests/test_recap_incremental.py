@@ -3,7 +3,7 @@ import pytest
 
 from core import notes, skills
 from core.store import Store
-from tests.test_library_api import import_vtt, lib  # noqa: F401  (fixture)
+from tests.test_library_api import import_vtt
 from tests.test_recorder import wait_for
 
 FIRST = ["Дилер заводит заявки вручную", "Нужна проверка по VIN", "Ответ дилеру за два часа"]
@@ -83,7 +83,7 @@ def test_a_style_without_a_recap_gets_a_full_one(store, source):
     assert store.notes(source["id"])[1] == "actions"
 
 
-def test_recap_route_and_legacy_summary_field(client, app_module, lib, monkeypatch):  # noqa: F811
+def test_recap_route_keeps_one_row_per_style(client, app_module, lib, monkeypatch):
     sid = import_vtt(client)["source_id"]
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-x")
     seen = []
@@ -103,19 +103,12 @@ def test_recap_route_and_legacy_summary_field(client, app_module, lib, monkeypat
     assert set(body["summaries"]) == {"bullets", "actions"} and body["recap_style"] == "actions"
     assert body["summaries"]["bullets"] == {"text": "recap 1", "model": body["summaries"]["bullets"]["model"],
                                             "created_at": body["summaries"]["bullets"]["created_at"], "through_idx": 1}
-    assert body["summary"]["text"] == "recap 2"                          # legacy field: the current style
+    assert body["summary"]["text"] == "recap 2"                          # the current style
     assert recap("actions", True)["result"]["unchanged"] is True and len(seen) == 2
     assert client.post(f"/api/sources/{sid}/recap", json={"style": "poem"}).status_code == 400
 
-    # The old /summarize route keeps working and writes the 'brief' row.
-    monkeypatch.setattr(app_module, "summarize", lambda *a, **k: "## Кратко")
-    job = client.post("/summarize", json={"source_id": sid}).get_json()["job_id"]
-    assert wait_for(lambda: client.get(f"/job/{job}").get_json()["status"] == "done")
-    body = client.get(f"/api/sources/{sid}").get_json()
-    assert body["summaries"]["brief"]["text"] == "## Кратко" and body["summaries"]["brief"]["through_idx"] == 1
 
-
-def test_the_chosen_style_is_remembered(client, lib):  # noqa: F811
+def test_the_chosen_style_is_remembered(client, lib):
     sid = import_vtt(client)["source_id"]
     assert client.patch(f"/api/sources/{sid}", json={"recap_style": "actions"}).get_json()["recap_style"] == "actions"
     assert client.get(f"/api/sources/{sid}").get_json()["recap_style"] == "actions"

@@ -1,7 +1,8 @@
-from core import setup_plan
+from core import asr_models, setup_plan
 from core.hardware import Hardware, TorchVariant
-from core.setup_plan import (GIGAAM_COMMIT, GIGAAM_SPEC, StateFile, build_plan, parse_requirements,
+from core.setup_plan import (GIGAAM_COMMIT, GIGAAM_SPEC, TORCH_SPECS, StateFile, build_plan, parse_requirements,
                              requirement_satisfied, torch_matches)
+from tests.conftest import install_models
 
 CUDA = TorchVariant("cuda", "https://download.pytorch.org/whl/cu126", "cu126")
 CPU = TorchVariant("cpu", "https://download.pytorch.org/whl/cpu", None)
@@ -20,6 +21,7 @@ def test_torch_check_matches_variant():
     # GPU removed or driver downgraded → the CUDA build must be replaced
     assert not torch_matches(CPU, versions(torch="2.7.1+cu126", torchaudio="2.7.1+cu126"))
     assert not torch_matches(CPU, versions(torch="2.7.1"))  # torchaudio missing
+    assert not torch_matches(CPU, versions(torch="2.5.1", torchaudio="2.5.1"))  # too old for the speech package
 
 
 def test_requirement_satisfied():
@@ -87,14 +89,14 @@ def test_plan_order_and_optional_hf_step(tmp_path, monkeypatch):
 def test_torch_install_uses_cuda_index_on_nvidia(tmp_path, monkeypatch):
     steps, inst = _plan(tmp_path, Hardware("win32", "x86_64", "RTX 4070 Ti", "560.94"), monkeypatch)
     steps["torch"].install(lambda line: None)
-    assert inst.calls == [["torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu126"]]
+    assert inst.calls == [[*TORCH_SPECS, "--index-url", "https://download.pytorch.org/whl/cu126"]]
     assert "2.5 GB" in steps["torch"].detail
 
 
 def test_torch_install_on_mac_uses_default_index(tmp_path, monkeypatch):
     steps, inst = _plan(tmp_path, Hardware("darwin", "arm64"), monkeypatch)
     steps["torch"].install(lambda line: None)
-    assert inst.calls == [["torch", "torchaudio"]]
+    assert inst.calls == [list(TORCH_SPECS)]
 
 
 def test_wrong_torch_build_is_reinstalled(tmp_path, monkeypatch):
@@ -111,14 +113,18 @@ def test_speech_package_and_ffmpeg_install_commands(tmp_path, monkeypatch):
     assert inst.calls == [[GIGAAM_SPEC], ["imageio-ffmpeg>=0.5"]]
 
 
-def test_model_step_records_completion(tmp_path, monkeypatch):
+def test_model_step_downloads_the_default_model_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("DICTUM_DATA_DIR", str(tmp_path))
     steps, _ = _plan(tmp_path, Hardware("darwin", "arm64"), monkeypatch)
-    ran = []
-    monkeypatch.setattr(setup_plan, "run_streaming", lambda cmd, log: ran.append(cmd))
+    fetched = []
+
+    def fetch_all(self, model_id):
+        fetched.append(model_id)
+        install_models(model_id, root=self.root)
+    monkeypatch.setattr(asr_models.Downloader, "fetch_all", fetch_all)
     assert not steps["model"].check()
     steps["model"].install(lambda line: None)
-    assert "gigaam.load_model('v3_e2e_rnnt', download_root=" in ran[0][-1]
-    assert steps["model"].check()
+    assert fetched == ["v4_rnnt"] and steps["model"].check()
 
 
 def test_platform_markers(tmp_path):

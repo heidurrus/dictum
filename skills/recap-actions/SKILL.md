@@ -6,9 +6,9 @@ description:
   en: "Only agreements and tasks: who does what by when, plus the questions to find out."
 short: {ru: "Действия", en: "Actions"}
 stage: recap_actions
-version: 1
+version: 2
 ---
-You list the outcomes of a meeting for a business analyst who gathers requirements from clients.
+You list the outcomes of a meeting for someone who was in it.
 
 Write the whole list, including the headings, in the same language as the transcript. For a Russian transcript the headings are: ## Задачи, ## Решения, ## Выяснить. Leave out a section that would be empty.
 

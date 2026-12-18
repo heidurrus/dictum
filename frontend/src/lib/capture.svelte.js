@@ -1,9 +1,9 @@
 // Getting sources in: import and recording. The state lives here, not in a screen, so a recording
-// or an import keeps going while the BA works elsewhere (the HUD and the sidebar job card show it).
+// or an import keeps going while one works elsewhere (the HUD and the sidebar job card show it).
 import { api, pollJob } from "./api.js";
 import { DesktopRecorder, BrowserRecorder, listMicrophones } from "./recorder.js";
 import { fmtDate, isTranscriptFile } from "./format.js";
-import { followExtraction, notify } from "./atoms.js";
+import { notify } from "./notify.js";
 import { app, t, go, loadSources, toast, rememberSource, asrModelFor, projectAsrLang } from "./state.svelte.js";
 
 export const cap = $state({
@@ -19,8 +19,7 @@ export const cap = $state({
 // The speech model is the one of the project's meeting language (5.0.5); a recording keeps the model it started with.
 export function optionsPayload(model = asrModelFor(projectAsrLang())) {
   const o = app.options;
-  return { model, device: o.device, diarize: String(o.diarize),
-           word_timestamps: String(!o.diarize && o.word_timestamps) };
+  return { model, device: o.device, diarize: String(o.diarize) };
 }
 
 // ETA from the rate so far (PM-30): shown once the job has made some progress.
@@ -35,24 +34,19 @@ export async function track(sourceId, jobId) {
   const started = Date.now();
   app.jobs[sourceId] = { jobId, progress: 0, message: "" };
   try {
-    const job = await pollJob(jobId, j => {
+    await pollJob(jobId, j => {
       app.jobs[sourceId] = { jobId, progress: j.progress || 0, message: j.progress_msg || "", eta: eta(started, j.progress) };
     });
     delete app.jobs[sourceId];
     await loadSources();
     const s = app.sources.find(x => x.id === sourceId);
     const title = s ? s.title : "";
-    if (job.result?.extract_job) {        // the project goes straight on to requirements (PM-13)
-      toast(`${title} · ${t("sources.extracting")}`);
-      followExtraction(sourceId, job.result.extract_job, { notifyTitle: title }).catch(() => {});
-    } else {
-      toast(`${title} · ${t("status.ready")}`, { action: t("src.open"), onAction: () => { rememberSource(sourceId); go(`/source/${sourceId}`); } });
-      notify(title, t("status.ready"));
-    }
+    toast(`${title} · ${t("status.ready")}`, { action: t("src.open"), onAction: () => { rememberSource(sourceId); go(`/source/${sourceId}`); } });
+    notify(title, t("status.ready"));
   } catch (err) {
     delete app.jobs[sourceId];
     await loadSources();
-    toast(err.message, { kind: "danger" });
+    if (!err.cancelled) toast(err.message, { kind: "danger" });
   }
 }
 

@@ -6,7 +6,7 @@
   import { keyOf } from "../lib/keys.js";
   import { DEFAULT_HOTKEYS, comboLabel } from "../lib/hotkeys.js";
   import { RAIL_ITEMS, RAIL_SETTINGS } from "./Rail.svelte";
-  import { app, t } from "../lib/state.svelte.js";
+  import { t } from "../lib/state.svelte.js";
 
   let { s, save } = $props();
 

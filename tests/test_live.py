@@ -2,7 +2,6 @@
 import hashlib
 import os
 import threading
-import time
 
 import numpy as np
 import pytest
@@ -276,21 +275,6 @@ def test_boot_recovery_offers_an_interrupted_recording_for_transcription(tmp_pat
 
 # ── routes ────────────────────────────────────────────────────────────────────
 
-@pytest.fixture()
-def recording_app(app_module, monkeypatch):
-    monkeypatch.setattr(app_module, "microphone_access", lambda: (True, None))
-    monkeypatch.setattr(app_module, "_mic_source", lambda idx: tone_source(1000))
-    monkeypatch.setattr(app_module, "_system_source", lambda: tone_source(2000))
-    monkeypatch.setattr(app_module, "_recorder", None)
-    monkeypatch.setitem(app_module._session, "source_id", None)
-    monkeypatch.setitem(app_module._session, "live", None)
-    yield app_module
-    with app_module._recorder_lock:
-        rec = app_module._recorder
-    if rec is not None and rec.recording:
-        rec.stop()
-
-
 def _count_sources(app_module):
     return len(app_module.library.list_sources(app_module.library.current_project()["id"]))
 
@@ -352,7 +336,7 @@ def test_live_mode_starts_when_a_model_is_installed_and_reports_its_state(client
     a = recording_app
     monkeypatch.setattr(a, "_asr_installed", lambda name: True)
     monkeypatch.setattr(a.live_mod, "SpeechAsr", lambda load, name, device: FakeAsr())
-    body = client.post("/desktop-record/start", json={"model": "v3_e2e_rnnt", "device": "cpu"}).get_json()
+    body = client.post("/desktop-record/start", json={"model": "v4_rnnt", "device": "cpu"}).get_json()
     assert body["live"] == "on"
     sid = body["source_id"]
     live = client.get(f"/api/sources/{sid}/live").get_json()
@@ -365,11 +349,11 @@ def test_live_mode_starts_when_a_model_is_installed_and_reports_its_state(client
 def test_live_mode_is_off_without_an_installed_model_or_when_the_setting_is_off(client, recording_app, monkeypatch):
     a = recording_app
     monkeypatch.setattr(a, "_asr_installed", lambda name: False)
-    assert client.post("/desktop-record/start", json={"model": "v3_e2e_rnnt"}).get_json()["live"] == "off"
+    assert client.post("/desktop-record/start", json={"model": "v4_rnnt"}).get_json()["live"] == "off"
     client.post("/desktop-record/stop")
     monkeypatch.setattr(a, "_asr_installed", lambda name: True)
     monkeypatch.setattr(a.settings, "load_settings", lambda: {"live_transcription": False})
-    assert client.post("/desktop-record/start", json={"model": "v3_e2e_rnnt"}).get_json()["live"] == "off"
+    assert client.post("/desktop-record/start", json={"model": "v4_rnnt"}).get_json()["live"] == "off"
 
 
 def test_the_final_save_replaces_the_live_lines_in_one_transaction(tmp_path):
@@ -395,33 +379,19 @@ def test_readers_of_the_meeting_content_ignore_the_live_lines(tmp_path):
     assert store.transcript_text(src["id"]) == ""                 # recap
     assert store.last_segment_idx(src["id"]) is None              # recap: nothing to summarise yet
     assert store.list_sources(pid, q="черновик") == []           # the meetings search
-    assert [h for h in store.search(pid, "черновик") if h["entity"] == "segment"] == []      # Поиск, Ask
+    assert [h for h in store.search(pid, "черновик") if h["entity"] == "segment"] == []      # search
     store.update_source(src["id"], status="failed", error="boom")   # a failed full pass keeps them, still not content
     assert store.transcript_text(src["id"]) == "" and len(store.transcript(src["id"])[0]) == 1
-
-
-def test_the_index_skips_a_meeting_with_live_lines_only(tmp_path, monkeypatch):
-    from core import index
-    from tests import fake_embed
-    fake_embed.install(monkeypatch, index, [])
-    store = Store(root=str(tmp_path / "lib"), user="ba")
-    pid = store.ensure_default_project()["id"]
-    src = store.create_source(pid, "recording", "Встреча", status="ready")   # even if it were marked ready
-    store.append_provisional_segments(src["id"], [{"speaker": "BA", "start": 0.0, "end": 1.0, "text": "черновик " * 20}])
-    index.index_project(store, pid)
-    assert store.embeddings("segment", src["id"]) == {}
 
 
 def _stop_with_transcription(client, a, monkeypatch, transcribe):
     """Record, add two live lines, stop with a model named; the full pass is `transcribe` run on the job thread."""
     monkeypatch.setattr(a, "_transcribe", transcribe)
-    monkeypatch.setattr(a, "_index_after", lambda *args, **kw: None)
-    monkeypatch.setattr(a, "_after_transcription", lambda sid: None)
     sid = client.post("/desktop-record/start", json={}).get_json()["source_id"]
     a.library.append_provisional_segments(sid, [{"speaker": "BA", "start": 0.0, "end": 1.0, "text": "черновик"},
                                                 {"speaker": "OTHER", "start": 1.2, "end": 2.0, "text": "ответ"}])
     assert wait_for(lambda: all(c["frames"] >= 2048 for c in client.get("/desktop-record/status").get_json()["channels"].values()))
-    res = client.post("/desktop-record/stop", json={"model": "v3_e2e_rnnt", "device": "cpu"})
+    res = client.post("/desktop-record/stop", json={"model": "v4_rnnt", "device": "cpu"})
     assert res.status_code == 200 and res.headers["X-Source-Id"] == sid
     return sid, res.headers["X-Job-Id"]
 
@@ -460,7 +430,7 @@ def test_a_failed_full_pass_keeps_the_live_lines_and_can_run_again(client, recor
     # "Расшифровать ещё раз": the lines stay while it runs and are replaced when it lands
     monkeypatch.setattr(a, "_transcribe", lambda job_id, path, *rest: {
         "text": "итог", "segments": [{"start": 0.0, "end": 1.0, "text": "итог"}]})
-    job2 = client.post(f"/api/sources/{sid}/transcribe", json={"model": "v3_e2e_rnnt", "device": "cpu"}).get_json()["job_id"]
+    job2 = client.post(f"/api/sources/{sid}/transcribe", json={"model": "v4_rnnt", "device": "cpu"}).get_json()["job_id"]
     assert wait_for(lambda: a.jobs.get(job2)["status"] == "done", timeout=10)
     body = client.get(f"/api/sources/{sid}").get_json()
     assert body["status"] == "ready" and {s["text"] for s in body["segments"]} == {"итог"}

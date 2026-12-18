@@ -16,6 +16,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+from core import asr_models
 from core.ffmpeg import find_ffmpeg
 from core.hardware import torch_variant
 from core.paths import app_data_dir, models_dir
@@ -23,10 +24,14 @@ from core.paths import app_data_dir, models_dir
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REQUIREMENTS_FILE = os.path.join(ROOT, "requirements.txt")
 
-GIGAAM_COMMIT = "7447938d791c4f3e643386ee22c33777004293a5"
-GIGAAM_SPEC = (f"gigaam[longform] @ https://github.com/salute-developers/GigaAM/archive/"
+GIGAAM_COMMIT = "323ca6982c2238f9a7dd728e769dce09e1bcb908"
+GIGAAM_SPEC = (f"gigaam @ https://github.com/salute-developers/GigaAM/archive/"
                f"{GIGAAM_COMMIT}.zip")
-DEFAULT_ASR_MODEL = "v3_e2e_rnnt"
+DEFAULT_ASR_MODEL = "v4_rnnt"
+# One pair that is known to work together, and with the speaker separation package below.
+TORCH_SPECS = ("torch==2.10.*", "torchaudio==2.10.*")
+TORCH_MIN = (2, 6)            # what the speech package needs; an installed newer pair is left alone
+DIARIZATION_SPEC = "pyannote.audio==4.0.*"      # installed the first time speakers are separated (app.py), not before
 HF_TERMS_URLS = [
     "https://huggingface.co/pyannote/segmentation-3.0",
     "https://huggingface.co/pyannote/speaker-diarization-3.1",
@@ -112,7 +117,7 @@ def gigaam_pinned(expected_commit=GIGAAM_COMMIT):
 
 def torch_matches(variant, version_of=dist_version):
     have = version_of("torch")
-    if have is None or version_of("torchaudio") is None:
+    if have is None or version_of("torchaudio") is None or _version_tuple(have) < TORCH_MIN:
         return False
     if variant.local_tag:
         return have.endswith("+" + variant.local_tag)
@@ -192,7 +197,7 @@ def build_plan(hw, installer=None, state=None, hf_token_set=lambda: bool(os.gete
         installer.install(["-r", requirements_file], log)
 
     def install_torch(log):
-        args = ["torch", "torchaudio"]
+        args = list(TORCH_SPECS)
         if variant.index_url:
             args += ["--index-url", variant.index_url]
         if dist_version("torch") and not torch_matches(variant):
@@ -206,10 +211,9 @@ def build_plan(hw, installer=None, state=None, hf_token_set=lambda: bool(os.gete
         installer.install(["imageio-ffmpeg>=0.5"], log)
 
     def download_model(log):
-        log(f"Downloading speech model {DEFAULT_ASR_MODEL} (~500 MB, once)…")
-        root = models_dir("gigaam")
-        run_streaming([python, "-c", f"import gigaam; gigaam.load_model({DEFAULT_ASR_MODEL!r}, "
-                                     f"download_root={root!r}); print('model ready')"], log)
+        log(f"Downloading speech model {DEFAULT_ASR_MODEL} (~490 MB, once)…")
+        asr_models.Downloader(models_dir("gigaam")).fetch_all(DEFAULT_ASR_MODEL)
+        log("model ready")
         state.set(f"model:{DEFAULT_ASR_MODEL}")
 
     return [
@@ -222,9 +226,10 @@ def build_plan(hw, installer=None, state=None, hf_token_set=lambda: bool(os.gete
              gigaam_pinned, install_asr),
         Step("ffmpeg", "ffmpeg", "Audio conversion (~30 MB)",
              lambda: find_ffmpeg() is not None, install_ffmpeg),
-        Step("model", "Speech model", f"{DEFAULT_ASR_MODEL} (~500 MB, downloaded once)",
-             lambda: bool(state.get(f"model:{DEFAULT_ASR_MODEL}")), download_model),
-        Step("hf", "Speaker separation & long files", "Needs a free Hugging Face token and accepting "
+        Step("model", "Speech model", f"{DEFAULT_ASR_MODEL} (~490 MB, downloaded once)",
+             lambda: bool(state.get(f"model:{DEFAULT_ASR_MODEL}"))
+             or asr_models.installed(DEFAULT_ASR_MODEL, models_dir("gigaam")), download_model),
+        Step("hf", "Speaker separation", "Needs a free Hugging Face token and accepting "
              "the pyannote model terms. Optional: you can do this later in Settings.",
              hf_token_set, required=False, manual=True, help_urls=HF_TERMS_URLS),
     ]

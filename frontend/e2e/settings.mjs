@@ -1,21 +1,26 @@
 // Settings as sections (spec 5.0 C9): open each section → the consent reminder off and on, round-tripping through
 // /settings → rebind ⌥Space to ⌥D and back (a conflict is refused) → the stats row counts a recap that ran → the
-// storage card shows the data folder. Runs once per interface language.
+// storage card shows the data folder → MCP: connect Cursor, disconnect it. Runs once per interface language.
 // Run: DICTUM_DATA_DIR=$(mktemp -d) python frontend/e2e/fake_llm_server.py 5312 & node frontend/e2e/settings.mjs http://127.0.0.1:5312
 import { chromium } from "playwright-core";
 
 const base = process.argv[2] || "http://127.0.0.1:5098";
 const L = {
   ru: { locale: "ru-RU", title: "Настройки", meeting: "Созвон про заявки",
-        sections: ["Проект", "Модели", "Приватность", "Хранилище", "Запись", "Jira", "Горячие клавиши", "Интерфейс", "Система"],
+        sections: ["Проект", "MCP", "Модели", "Приватность", "Хранилище", "Запись", "Горячие клавиши", "Интерфейс", "Система"],
         whisper: "Шепнуть", change: "Изменить", conflict: /уже назначено: Записать встречу/,
-        week: "Неделя", month: "Месяц", storage: "Папка данных" },
+        week: "Неделя", month: "Месяц", storage: "Папка данных",
+        connect: "Подключить", disconnect: "Отключить", restart: "Перезапустите Cursor", hidden: "Текущий проект тоже скрыт" },
   en: { locale: "en-US", title: "Settings", meeting: "Requests call",
-        sections: ["Project", "Models", "Privacy", "Storage", "Recording", "Jira", "Shortcuts", "Interface", "System"],
+        sections: ["Project", "MCP", "Models", "Privacy", "Storage", "Recording", "Shortcuts", "Interface", "System"],
         whisper: "Whisper", change: "Change", conflict: /already used by: Record a meeting/,
-        week: "Week", month: "Month", storage: "Data folder" },
+        week: "Week", month: "Month", storage: "Data folder",
+        connect: "Connect", disconnect: "Disconnect", restart: "Restart Cursor", hidden: "The current project is hidden too" },
 };
-const IDS = ["project", "models", "privacy", "storage", "record", "jira", "keys", "interface", "system"];
+// ⌥ and ⌘ on a Mac, Alt and Ctrl elsewhere.
+const MAC = process.platform === "darwin";
+const KEY = { space: MAC ? "⌥Space" : "Alt+Space", d: MAC ? "⌥D" : "Alt+D", cmd: MAC ? "Meta" : "Control" };
+const IDS = ["project", "mcp", "models", "privacy", "storage", "record", "keys", "interface", "system"];
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const errors = [];
@@ -50,7 +55,7 @@ for (const [lang, s] of Object.entries(L)) {
   await page.getByRole("heading", { name: s.title, exact: true }).waitFor();
   await page.locator('.setcards[data-section="project"]').waitFor();
   const nav = page.locator(".setnav");
-  if (await nav.locator(".node").count() !== IDS.length) throw new Error("sections: " + await nav.innerText());
+  if (await nav.locator(".node").count() !== IDS.length + 1) throw new Error("sections: " + await nav.innerText());
   for (const [i, id] of IDS.entries()) {
     await nav.getByRole("button", { name: s.sections[i], exact: true }).click();
     await page.locator(`.setcards[data-section="${id}"] .sec-title`, { hasText: s.sections[i] }).waitFor();
@@ -77,19 +82,19 @@ for (const [lang, s] of Object.entries(L)) {
   // Горячие клавиши → ⌥Space to ⌥D (double-click the row, press the keys), a conflict is refused, then back.
   await nav.getByRole("button", { name: s.sections[6], exact: true }).click();
   const row = page.locator('.hk[data-action="whisper"]');
-  await row.locator(".combo", { hasText: "⌥Space" }).waitFor();
+  await row.locator(".combo", { hasText: KEY.space }).waitFor();
   await row.dblclick();
   await row.locator(".rec-kbd").waitFor();
   await page.keyboard.press("Alt+KeyD");
-  await row.locator(".combo", { hasText: "⌥D" }).waitFor();
+  await row.locator(".combo", { hasText: KEY.d }).waitFor();
   await until(async () => (await settings()).hotkeys.whisper === "alt+d", "whisper on alt+d");
   await row.getByRole("button", { name: s.change, exact: true }).click();
-  await page.keyboard.press("Meta+KeyR");                    // ⌘R records a meeting: refused
+  await page.keyboard.press(KEY.cmd + "+KeyR");                    // ⌘R records a meeting: refused
   await row.locator(".msg.bad", { hasText: s.conflict }).waitFor();
   if ((await settings()).hotkeys.whisper !== "alt+d") throw new Error("a conflicting binding was saved");
   await row.getByRole("button", { name: s.change, exact: true }).click();
   await page.keyboard.press("Alt+Space");
-  await row.locator(".combo", { hasText: "⌥Space" }).waitFor();
+  await row.locator(".combo", { hasText: KEY.space }).waitFor();
   await until(async () => (await settings()).hotkeys.whisper === "alt+space", "whisper back on alt+space");
   step("⌥Space → ⌥D → ⌥Space, ⌘R refused as taken");
 
@@ -118,6 +123,27 @@ for (const [lang, s] of Object.entries(L)) {
   await page.locator(".storage-card .counts", { hasText: /\d/ }).waitFor();
   await page.getByText(s.storage, { exact: true }).first().waitFor();
   step("storage card shows " + storage.path);
+
+  // MCP → each app has its own button: connecting one leaves the others; an app that is not here has none; a "local only"
+  // project is said to be hidden.
+  await page.goto(base + "/#/settings/mcp");
+  const app = id => page.locator(`.mcp-app[data-app="${id}"]`);
+  const connected = async () => (await json("/api/mcp")).apps.filter(a => a.connected).map(a => a.id).join();
+  for (const id of ["claude", "cursor", "vscode"]) await app(id).getByRole("button", { name: s.connect, exact: true }).waitFor();
+  if (await app("codex").getByRole("button").count()) throw new Error("a button for an app that is not installed");
+  await app("cursor").getByRole("button", { name: s.connect, exact: true }).click();
+  await app("cursor").locator(".restart", { hasText: s.restart }).waitFor();
+  if (await connected() !== "cursor") throw new Error("connected: " + await connected());
+  await page.locator('.snippet[data-snippet="cli"]', { hasText: "claude mcp add --scope user dictum" }).waitFor();
+  await page.locator('.snippet[data-snippet="config"]', { hasText: '"--mcp"' }).waitFor();
+  await app("cursor").getByRole("button", { name: s.disconnect, exact: true }).click();
+  await app("cursor").getByRole("button", { name: s.connect, exact: true }).waitFor();
+  if (await connected()) throw new Error("still connected: " + await connected());
+  await page.request.patch(`${base}/api/projects/${made.id}`, { data: { local_only: true } });
+  await page.reload();
+  await page.getByText(s.hidden).waitFor();
+  await page.request.patch(`${base}/api/projects/${made.id}`, { data: { local_only: false } });
+  step("MCP: an app connects and disconnects with one button; a local-only project is hidden");
 
   // The project picker → "Архивировать" asks first, archives this project and switches to another; Restore brings it back.
   await page.request.post(base + "/api/projects", { data: { name: `Запасной e2e ${lang}` } });   // archiving needs another

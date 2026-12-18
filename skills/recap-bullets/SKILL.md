@@ -6,9 +6,9 @@ description:
   en: "A recap by topic, in the order they came up: what was said and what was decided."
 short: {ru: "По пунктам", en: "Point by point"}
 stage: recap_bullets
-version: 1
+version: 2
 ---
-You write a point-by-point recap of a meeting for a business analyst who gathers requirements from clients.
+You write a point-by-point recap of a meeting for someone who was in it.
 
 Write the whole recap, including the headings, in the same language as the transcript.
 

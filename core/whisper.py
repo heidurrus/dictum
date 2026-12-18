@@ -1,8 +1,7 @@
 """Шепнуть (spec 5.0 C7): press, speak, and what was said becomes a task, note, reminder or idea in a personal inbox.
 
 The inbox is not part of any project: whispers live in their own table (core/store.py `whispers`), are listed whatever
-project is current, and never reach a project's requirements, documents, backlog, Jira, search or export, unless one
-is turned into a client question on demand (`to_question`).
+project is current, and are never exported with a project.
 
 AUDIO SAFETY: a whisper's microphone audio is written once, by the meeting recorder (core.recorder), into
 <data>/whispers/<capture id>/mic.wav. The live words and the silence auto-stop come from the same read-only tails a
@@ -24,7 +23,6 @@ import uuid
 from core import live as live_mod, skills
 from core.paths import app_data_dir
 from core.recorder import DualChannelRecorder, wav_duration
-from core.store import StoreError
 
 STAGE = "whisper"
 KINDS = ("task", "note", "remind", "idea")
@@ -64,7 +62,7 @@ class _Words:
 
 class SpeechThenSilence(live_mod.SilenceWatch):
     """The meeting's silence watch (same read-only tail, same -50 dBFS speech floor), counting silence only once
-    speech was heard: a whisper waits for the first word however long the BA takes to start."""
+    speech was heard: a whisper waits for the first word however long it takes to start."""
 
     def silent_seconds(self):
         if self.last_speech <= 0:
@@ -321,10 +319,9 @@ def _tokens(text):
     return [(w, w.casefold().replace("ё", "е")) for w in _WORD.findall(text or "")]
 
 
-def match_project(text, projects, current_id=None, labels=()):
+def match_project(text, projects):
     """{project_id, project_name, words} for the project the words point at, or None. A project matches by its name
-    (whole, or its words of 4+ letters by stem, so "заявки" finds "Заявки дилеров"); a label of the current project
-    ("Ирина") points at the current project. The words found are kept for the reason the UI shows."""
+    (whole, or its words of 4+ letters by stem, so "заявки" finds "Заявки дилеров"). The words found are kept for the reason the UI shows."""
     tokens = _tokens(text)
     if not tokens:
         return None
@@ -349,9 +346,6 @@ def match_project(text, projects, current_id=None, labels=()):
     best = None
     for p in projects:
         words = found(p["name"])
-        if p["id"] == current_id:
-            for label in labels:
-                words += [w for w in found(label) if w not in words]
         if words and (best is None or len(words) > len(best["words"])):
             best = {"project_id": p["id"], "project_name": p["name"], "words": words}
     return best
@@ -398,7 +392,7 @@ def user_prompt(transcript, now, lang, project_names):
             f"projects:\n{names}\n\nutterance:\n{transcript.strip()}")
 
 
-def _clean(items, transcript, now, projects, current_id, labels):
+def _clean(items, transcript, now, projects):
     """The model's items → the items the result card shows: due resolved (rules first), project matched."""
     out = []
     raw = [i for i in (items or []) if isinstance(i, dict)]
@@ -413,7 +407,7 @@ def _clean(items, transcript, now, projects, current_id, labels):
         if due is not None and kind in ("note", "idea"):
             kind = "remind"
         hint = i.get("project_hint") if isinstance(i.get("project_hint"), str) else ""
-        match = match_project(" ".join(x for x in (hint, text, title) if x), projects, current_id, labels)
+        match = match_project(" ".join(x for x in (hint, text, title) if x), projects)
         out.append({"kind": kind, "title": title[:300], "text": text[:4000],
                     "due_at": due.timestamp() if due else None,
                     "due": due.isoformat(timespec="minutes") if due else None,
@@ -423,48 +417,22 @@ def _clean(items, transcript, now, projects, current_id, labels):
     return out
 
 
-def fallback_items(transcript, now, projects, current_id=None, labels=()):
+def fallback_items(transcript, now, projects):
     """No model ready: the transcript itself as one note (with the time and project the rules find)."""
     text = " ".join((transcript or "").split())
     if not text:
         return []
-    return _clean([{"kind": "note", "title": text[:120], "text": text}], text, now, projects, current_id, labels)
+    return _clean([{"kind": "note", "title": text[:120], "text": text}], text, now, projects)
 
 
-def parse(transcript, complete, now, lang="ru", projects=(), current_id=None, labels=(), skillset=None):
+def parse(transcript, complete, now, lang="ru", projects=(), skillset=None):
     """One structured call: the transcript → [items] (see _clean). `complete(system, user, schema)` → dict."""
     transcript = (transcript or "").strip()
     if not transcript:
         return []
     reply = complete(system_prompt(skillset), user_prompt(transcript, now, lang, [p["name"] for p in projects]), SCHEMA)
-    items = _clean((reply or {}).get("items"), transcript, now, projects, current_id, labels)
-    return items or fallback_items(transcript, now, projects, current_id, labels)
-
-
-# ── turning an item into a client question ───────────────────────────────────
-class AnalysisOff(StoreError):
-    """The target project has business analysis switched off: it holds no requirements, so no question goes there."""
-
-
-def to_question(store, whisper, project_id):
-    """A Q atom in `project_id` quoting the whisper's transcript (a line of the project's hidden "Шепнуть" source);
-    the whisper is marked with it. Returns {atom_id, label, statement, project_id, whisper}. Refused (AnalysisOff)
-    when the project has business analysis switched off."""
-    project = store.get_project(project_id)
-    if not project.get("analysis", True):
-        raise AnalysisOff(f"business analysis is off in “{project['name']}”: questions go to a project with it on")
-    source = store.whisper_source(project_id)
-    quote = whisper["transcript"] or whisper["text"]
-    idx = store.add_note_line(source["id"], quote)
-    statement = whisper["title"].rstrip(".!")
-    if not statement.endswith("?"):
-        statement += "?"
-    [aid] = store.add_atoms(project_id, [{"type": "question", "statement": statement, "evidence": [
-        {"source_id": source["id"], "segment_idx": idx, "start": None, "speaker": None, "quote": quote}]}])
-    atom = store.get_atom(aid)
-    marked = store.set_whisper_atom(whisper["id"], aid)
-    return {"atom_id": aid, "label": store.requirement_ids(project_id, [atom])[aid], "statement": atom["statement"],
-            "project_id": project_id, "whisper": marked}
+    items = _clean((reply or {}).get("items"), transcript, now, projects)
+    return items or fallback_items(transcript, now, projects)
 
 
 # ── reminders ────────────────────────────────────────────────────────────────

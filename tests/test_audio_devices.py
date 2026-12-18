@@ -2,7 +2,6 @@
 input device falls back to the default microphone (the "whispers give me errors" bug: AirPods, an iPhone
 microphone or Teams had changed the device list after PortAudio read it once)."""
 import sys
-import types
 
 import pytest
 
