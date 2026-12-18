@@ -1,13 +1,13 @@
 # Changelog
 
-## 6.1.0 (unreleased)
+## 6.1.0 (2026-12-19)
 
 Dictum looks like a little recorder now: one dark theme, a side bar with the record button, and the meeting's recap next to its transcript.
 
 - **New look.** Black with warm white text, thin lines, red only for recording. The sections, the project and the record button moved into a side bar; search and commands (⌘K) and what the app is doing are at the top. Inter, JetBrains Mono for times and numbers, and a dot-matrix font for the recorder's time.
 - **There is no light theme any more.** Settings → Interface is gone; the interface language moved to Settings → System.
 - **What left this computer today**, at the bottom of the side bar: how much text Dictum itself sent to the cloud (0 B with the built-in model) and how often your AI apps read it over MCP. With Claude for recaps the figure turns yellow.
-- **Meetings** is a table: kind, date, length, source and status, with a preview of the selected meeting's recap on the right. Each row has a menu: rename right in the row, copy the text, delete (Delete or ⌫, then "Вернуть" or ⌘Z). As the window narrows, the source, the length and then the preview make room.
+- **Meetings** is a table: title with participants, date, length and a status dot, with a preview of the selected meeting's recap on the right. Each row has a menu: rename right in the row, copy the text, delete (Delete or ⌫, then "Вернуть" or ⌘Z). As the window narrows, the source, the length and then the preview make room.
 - **The meeting page** has the player with the speech over time, the participants (click one to rename) and search over the transcript, and a card with the recap and the notes. "Действия" lists the tasks as a to-do list.
 - **While it records**, the page shows REC and the time, both tracks, Pause and "Завершить и расшифровать"; the live transcript says "Вы" and "Собеседники" until the voices are told apart after you stop. After two quiet minutes it counts down to the auto-stop, and **"Не останавливать"** keeps this recording going.
 - **Recording starts from anywhere.** The record button and its options (microphone, language, speakers) are in the side bar; the consent question shows on any screen.
@@ -16,6 +16,10 @@ Dictum looks like a little recorder now: one dark theme, a side bar with the rec
 - **Шепнуть** shows the shortcut as keys, the words as they are said, and a card for each item it heard.
 - Settings → Models: the built-in model or Claude is chosen at the top; Claude's key and model and the Hugging Face token have their own cards; each model shows how much of this computer's memory it needs.
 - Dates read "18 дек 08:34".
+- **Your voice no longer shows up twice.** When the microphone hears the speakers, or the call sends your voice back, the copy on the other track is dropped and the line stays with whoever said it.
+- Many speakers fit: the participants take one line, "Вы" and then the busiest first, and the rest fold into "+N". Long names are cut with "…".
+- Links in the transcript, notes and recaps open in the browser, and long ones wrap instead of running off the card.
+- Polish: icons sit before the text on every button, menus in the side bar are no longer cut off, one height for buttons, fields and switches, and red is kept for recording and errors.
 
 ## 6.0.0 (2026-12-18)
 
