@@ -284,16 +284,17 @@ def test_move_refusals(home):
     with pytest.raises(paths.DataDirError) as e:
         paths.move_data_dir(str(full))
     assert e.value.code == "not_empty"
-    locked = home / "locked"
-    locked.mkdir()
-    os.chmod(locked, 0o500)
-    try:
-        for target in (locked, locked / "new"):
-            with pytest.raises(paths.DataDirError) as e:
-                paths.move_data_dir(str(target))
-            assert e.value.code == "not_writable"
-    finally:
-        os.chmod(locked, 0o700)
+    if os.name != "nt" and os.geteuid() != 0:          # a read-only folder: Windows and root ignore the mode bits
+        locked = home / "locked"
+        locked.mkdir()
+        os.chmod(locked, 0o500)
+        try:
+            for target in (locked, locked / "new"):
+                with pytest.raises(paths.DataDirError) as e:
+                    paths.move_data_dir(str(target))
+                assert e.value.code == "not_writable"
+        finally:
+            os.chmod(locked, 0o700)
     with pytest.raises(paths.DataDirError) as e:
         paths.move_data_dir(str(home / "no" / "such" / "parent"))
     assert e.value.code == "not_writable"

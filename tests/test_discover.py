@@ -53,7 +53,7 @@ def test_already_imported_files_are_left_out(tmp_path):
 
 
 def test_roots_follow_the_env_override(tmp_path):
-    assert discover.default_roots(home="/Users/a", env={}) == ["/Users/a/Downloads", "/Users/a/Documents", "/Users/a/Desktop"]
+    assert discover.default_roots(home="/Users/a", env={}) == [os.path.join("/Users/a", n) for n in ("Downloads", "Documents", "Desktop")]
     env = {"DICTUM_DISCOVER_ROOTS": os.pathsep.join(["/x", "/y"])}
     assert discover.default_roots(env=env) == ["/x", "/y"]
 

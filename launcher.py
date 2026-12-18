@@ -128,8 +128,8 @@ def start(slot, browser_mode, app_module=None, detect_hw=detect, plan_factory=bu
             try:
                 launch_app()
             except Exception as e:                      # shown on the starting page (the window has no console)
+                log("  Could not start the app:\n" + traceback.format_exc())   # logged first: the page polls the state
                 status.update(state="failed", error=f"{type(e).__name__}: {e}")
-                log("  Could not start the app:\n" + traceback.format_exc())
 
         threading.Thread(target=load, name="dictum-start", daemon=True).start()
         return None

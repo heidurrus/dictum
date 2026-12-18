@@ -1,6 +1,6 @@
 # Changelog
 
-## 6.0.0 (2026-12-17)
+## 6.0.0 (2026-12-18)
 
 Dictum is a recorder for meetings and whispers again, and your AI apps can read what it wrote down.
 
@@ -14,6 +14,8 @@ Dictum is a recorder for meetings and whispers again, and your AI apps can read 
 - Recaps and whispers are written for anyone, not for a business analyst. Claude recaps use Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5.
 - Telling speakers apart installs its package the first time you use it, so a fresh setup is lighter. Long recordings no longer need a Hugging Face token; only telling speakers apart does.
 - **Fixed: with AirPods or another Bluetooth headset, half of what the others said in a call was lost.** To hear the call, Dictum read the system sound through the headset, which in a call gave it only half the sound, so the other side's lines came out short or missing. Now it reads the system sound directly, and the headset is not touched.
+- If the full transcription of a meeting didn't finish, your AI apps still get the live transcript written during the recording, marked as rougher.
+- Fixed: installing speaker separation could swap the PyTorch the speech model runs on for a newer one and break the next start.
 - Fixed: opening a project file that contains recordings failed. If the Apple GPU can't run the speech model, the work moves to the CPU instead of failing.
 
 ## 5.0.10 (2026-10-15)
