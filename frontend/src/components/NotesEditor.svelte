@@ -7,7 +7,7 @@
   import { app, t } from "../lib/state.svelte.js";
   import { comboLabel } from "../lib/hotkeys.js";
 
-  let { sourceId, value = "", onsaved = () => {} } = $props();
+  let { sourceId, value = "", onsaved = () => {}, head = true } = $props();
 
   let text = $state("");
   let ta = $state(null);
@@ -103,15 +103,14 @@
 
 <svelte:window onpagehide={flush} />
 
-<div class="col-head">
-  <h2>{t("meet.tab.notes")}</h2>
-  <span class="t3 small notes-state" class:err={status === "error"} title={status === "error" ? error : undefined}>
+<div class="col-head" class:bare={!head}>
+  {#if head}<h2>{t("meet.tab.notes")}</h2>{/if}
+  <span class="notes-state" class:err={status === "error"} title={status === "error" ? error : undefined}>
     {#if status === "saving"}{t("nt.saving")}
     {:else if status === "error"}{t("nt.save_failed")}
-    {:else if status === "saved" && savedAt}{t("nt.saved", { time: clock(savedAt) })}
+    {:else if status === "saved" && savedAt}{t("nt.saved_at", { time: clock(savedAt) })}
     {:else}{t("nt.auto")}{/if}</span>
   <span class="grow"></span>
-  {#if !preview}<span class="t3 small kbds">⌘B ⌘I</span>{/if}
   <button class="btn sm ghost" aria-pressed={preview} onclick={() => (preview = !preview)}>{preview ? t("nt.edit") : t("nt.preview")}</button>
 </div>
 {#if preview}
@@ -130,18 +129,21 @@
 {/if}
 
 <style>
-  /* prototype-v5 "Session": .col-head, .fmt, .notes-editor */
-  .col-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--outline-2); flex: none; min-width: 0; }
-  .col-head h2 { font-size: 15px; font-weight: 600; }
-  .small { font-size: 12px; }
-  .notes-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .col-head { display: flex; align-items: center; gap: 12px; padding: 12px 20px; flex: none; min-width: 0; }
+  .col-head.bare { padding: 0; }
+  .col-head h2 { font-size: 16px; font-weight: 600; }
+  .notes-state { font: 400 11px/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .notes-state.err { color: var(--danger); }
-  .kbds { white-space: nowrap; }
-  .fmt { display: flex; gap: 2px; padding: 6px 10px; border-bottom: 1px solid var(--outline-2); flex: none; }
-  .fmt button { width: 30px; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: 600 13px/1 var(--font); cursor: pointer; }
-  .fmt button:hover { background: var(--surface-2); color: var(--text); }
+  .fmt { display: flex; gap: 2px; padding: 4px 16px; border-bottom: 1px solid var(--outline-2); flex: none; }
+  .col-head.bare + .fmt { padding: 8px 0 4px; }
+  .fmt button { width: 30px; height: 30px; border: 0; border-radius: var(--r-s); background: none; color: var(--text-2); font: 600 13px/1 var(--font); cursor: pointer; }
+  .fmt button:hover { background: var(--surface-3); color: var(--text); }
   .fmt button.i { font-style: italic; }
-  .notes-editor { flex: 1; min-height: 160px; width: 100%; border: 0; background: none; resize: none; outline: none; line-height: 22px;
-    padding: 12px 16px; font: 400 14px/22px var(--font); color: var(--text); box-shadow: none; }
-  .notes-preview { flex: 1; min-height: 160px; padding: 12px 16px; }
+  .notes-editor { flex: 1; min-height: 180px; width: 100%; border: 0; background: none; resize: none; outline: none;
+    padding: 12px 20px; font: 400 15px/1.7 var(--font); color: var(--text); box-shadow: none; }
+  .col-head.bare ~ .notes-editor { padding: 12px 0; }
+  .notes-editor:focus-visible { outline: none; }
+  .notes-preview { flex: 1; min-height: 180px; padding: 12px 20px; }
+  .col-head.bare ~ .notes-preview { padding: 12px 0; }
 </style>

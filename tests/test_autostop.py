@@ -192,3 +192,14 @@ def test_settings_round_trip(client, app_module):
     assert client.post("/settings", json={"silence_stop_minutes": -1}).status_code == 400
     assert client.post("/settings", json={"silence_stop_minutes": "soon"}).status_code == 400
     client.post("/settings", json={"silence_stop_minutes": 10})
+
+
+def test_keep_going_turns_the_watch_off_for_this_recording(client, autostop_app):
+    a = autostop_app
+    assert client.post("/desktop-record/keep").status_code == 409                    # nothing is recorded
+    sid = client.post("/desktop-record/start", json={}).get_json()["source_id"]
+    watch = a._session["silence"]
+    assert client.post("/desktop-record/keep").get_json() == {"ok": True}
+    assert a._session["silence"] is None and watch._stop.is_set()
+    assert client.get(f"/api/sources/{sid}/live").get_json()["silence_stop"] == 0     # no countdown any more
+    assert a.settings.load_settings()["silence_stop_minutes"] == 10                   # the setting is unchanged

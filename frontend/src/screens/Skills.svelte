@@ -2,8 +2,6 @@
   import { keyOf } from "../lib/keys.js";
   import { untrack } from "svelte";
   import Icon from "../components/Icon.svelte";
-  import Page from "../components/Page.svelte";
-  import Panes from "../components/Panes.svelte";
   import { api } from "../lib/api.js";
   import { fmtDate } from "../lib/format.js";
   import { saveUrl } from "../lib/save.js";
@@ -164,8 +162,10 @@
 
 <svelte:window onkeydown={onKey} />
 
-<Page title={t("sk.title")} sub={t("sk.sub")} inspector={skill && !skill.error ? "skills" : ""} headClass="m" card={false}>
-  {#snippet actions()}
+<!-- inside Settings (6.1): the toolbar, the list (320 px) and, once a skill is picked, its editor; the usage is a tab -->
+<div class="sk">
+  <div class="sk-tools">
+    <p class="t2 sk-sub">{t("sk.sub")}</p>
     <input type="file" accept=".zip,.md" class="hidden" bind:this={importInput} onchange={importFile} aria-label={t("sk.import")} />
     <button class="btn" title={t("sk.import_hint")} onclick={() => importInput.click()}><Icon name="upload" size={14} /> {t("sk.import")}</button>
     {#if skill && !skill.error}
@@ -173,38 +173,27 @@
               onclick={() => saveUrl(`/api/skills/${skill.name}/export.zip`, `${skill.name}.zip`)}><Icon name="download" size={14} /> {t("sk.export_zip")}</button>
       <button class="btn" class:primary={!editable} onclick={copy}><Icon name="copy" size={14} /> {t("sk.copy")}</button>
     {/if}
-  {/snippet}
-
-  {#if error}<div class="pad"><div class="banner danger"><Icon name="warn" /><span class="grow">{error}</span></div></div>{/if}
-
+  </div>
+  {#if error}<div class="banner danger"><Icon name="warn" /><span class="grow">{error}</span></div>{/if}
   {#if list}
-    <div class="pane-cards">
-    <Panes screen="skills" wideOutline>
-      {#snippet outline()}
-        <div class="pane-body scroll">
-          <nav class="list" aria-label={t("sk.title")}>
-            {#each grouped as g (g.id)}
-              <p class="cap g-title">{g.id === "broken" ? t("sk.broken") : t("sk.stage." + g.id)}</p>
-              {#each g.skills as s (s.name + g.id)}
-                {#if g.id === "broken" || !s.error}
-                  {@const used = g.id !== "broken" && g.effective === s.name}
-                  <button class="item" class:err={!!s.error} onclick={() => open(s.name)} aria-current={s.name === selected ? "true" : undefined}>
-                    <b class="i-title trunc">{s.title}</b>
-                    {#if used}<span class="status ok"><Icon name="check" size={12} /> {t("sk.in_use")}</span>{:else}<span></span>{/if}
-                    <span class="sub">{s.error ? t("sk.broken") : s.builtin ? t("sk.builtin") : t("sk.custom")}</span>
-                  </button>
-                {/if}
-              {/each}
-            {/each}
-          </nav>
-        </div>
-      {/snippet}
-
-      {#if !skill || !draft}
-        <div class="empty"><div class="glyph"><Icon name="skills" size={20} /></div><p>{t("sk.pick")}</p></div>
-      {:else}
+    <div class="sk-cols">
+      <nav class="card list" aria-label={t("sk.title")}>
+        {#each grouped as g (g.id)}
+          <p class="cap g-title">{g.id === "broken" ? t("sk.broken") : t("sk.stage." + g.id)}</p>
+          {#each g.skills as s (s.name + g.id)}
+            {#if g.id === "broken" || !s.error}
+              {@const used = g.id !== "broken" && g.effective === s.name}
+              <button class="item" class:err={!!s.error} onclick={() => open(s.name)} aria-current={s.name === selected ? "true" : undefined} title={s.title}>
+                <b class="i-title trunc">{s.title}</b>
+                <span class="sub">{s.error ? t("sk.broken") : s.builtin ? t("sk.builtin") : t("sk.custom")}{#if used}{" · "}<span class="in-use"><Icon name="check" size={12} /> {t("sk.in_use")}</span>{/if}</span>
+              </button>
+            {/if}
+          {/each}
+        {/each}
+      </nav>
+      {#if skill && draft}
         {#key skill.name}
-        <div class="editor">
+        <div class="card editor">
           <div class="editor-head">
             <div class="e-title">
               {#if editable}
@@ -223,51 +212,55 @@
             {:else if !editable}<div class="banner info"><Icon name="lock" /><span class="grow">{t("sk.readonly")}</span>
               <button class="btn sm" onclick={copy}>{t("sk.copy")}</button></div>{/if}
           </div>
-
           <div class="tabs" role="tablist" aria-label={skill.title}>
             {#each tabs as k (k)}
-              <button role="tab" id="sk-tab-{k}" class:narrow-tab={k === "usage"} aria-selected={tab === k} tabindex={tab === k ? 0 : -1}
+              <button role="tab" id="sk-tab-{k}" aria-selected={tab === k} tabindex={tab === k ? 0 : -1}
                       aria-controls="sk-pane" onclick={() => (tab = k)} onkeydown={tabKey}>
                 {t("sk.tab." + k)}
                 {#if k === "history"}<span class="n">{skill.history.length}</span>{/if}
               </button>
             {/each}
           </div>
-
-          <div class="pane-body scroll">
-            <div class="tab-pane" id="sk-pane" role="tabpanel" aria-labelledby="sk-tab-{tab}">
-              {#if tab === "instructions"}
-                <p class="hint pane-hint">{t("sk.hint." + skill.stage)}</p>
-                <div class="field">
-                  <label class="field-l" for="sk-instr"><span>{t("sk.instructions")}</span>
-                    {#if skill.stage === "global"}<span class="t3 vars">{t("sk.vars")}</span>{/if}</label>
-                  <textarea id="sk-instr" class="input code-area" rows="18" readonly={!editable}
-                            bind:value={draft.instructions} spellcheck="false"></textarea>
+          <div class="tab-pane" id="sk-pane" role="tabpanel" aria-labelledby="sk-tab-{tab}">
+            {#if tab === "instructions"}
+              <p class="hint pane-hint">{t("sk.hint." + skill.stage)}</p>
+              <div class="field">
+                <label class="field-l" for="sk-instr"><span>{t("sk.instructions")}</span>
+                  {#if skill.stage === "global"}<span class="t3 vars">{t("sk.vars")}</span>{/if}</label>
+                <textarea id="sk-instr" class="input code-area" rows="18" readonly={!editable}
+                          bind:value={draft.instructions} spellcheck="false"></textarea>
+              </div>
+            {:else if tab === "contract"}
+              <p class="hint pane-hint">{t("sk.contract_hint")}</p>
+              {#if skill.contract}<pre class="contract">{skill.contract}</pre>{:else}<p class="muted">{t("sk.no_contract")}</p>{/if}
+            {:else if tab === "usage"}
+              {@render usage()}
+              {#if editable}
+                <div class="manage">
+                  <p class="cap">{t("sk.files")}</p>
+                  <div class="acts">
+                    {#if desktop}<button class="btn sm" onclick={() => reveal("folder")}>{t("sk.folder")}</button>{/if}
+                    <button class="btn sm ghost danger" onclick={remove}><Icon name="trash" size={14} /> {t("sk.delete")}…</button>
+                  </div>
                 </div>
-              {:else if tab === "contract"}
-                <p class="hint pane-hint">{t("sk.contract_hint")}</p>
-                {#if skill.contract}<pre class="contract">{skill.contract}</pre>{:else}<p class="muted">{t("sk.no_contract")}</p>{/if}
-              {:else if tab === "usage"}
-                {@render usage()}
-              {:else if tab === "history"}
-                {#if !skill.history.length}<p class="muted">{t("sk.history_empty")}</p>{/if}
-                <ul class="history">
-                  {#each skill.history as h (h.id)}
-                    <li>
-                      <span class="num">{fmtDate(h.at, app.lang)}</span>
-                      <span class="spacer"></span>
-                      <button class="btn btn-ghost btn-sm" onclick={() => showHistory(h)}>{t("sk.show")}</button>
-                      <button class="btn btn-sm" onclick={() => restore(h)}>{t("sk.restore")}</button>
-                    </li>
-                    {#if historyText?.id === h.id}<li class="h-text"><pre class="contract">{historyText.text}</pre></li>{/if}
-                  {/each}
-                </ul>
               {/if}
-            </div>
+            {:else if tab === "history"}
+              {#if !skill.history.length}<p class="muted">{t("sk.history_empty")}</p>{/if}
+              <ul class="history">
+                {#each skill.history as h (h.id)}
+                  <li>
+                    <span class="num">{fmtDate(h.at, app.lang)}</span>
+                    <span class="spacer"></span>
+                    <button class="btn ghost sm" onclick={() => showHistory(h)}>{t("sk.show")}</button>
+                    <button class="btn sm" onclick={() => restore(h)}>{t("sk.restore")}</button>
+                  </li>
+                  {#if historyText?.id === h.id}<li class="h-text"><pre class="contract">{historyText.text}</pre></li>{/if}
+                {/each}
+              </ul>
+            {/if}
           </div>
-
           {#if editable && dirty}
-            <div class="pane-foot savebar">
+            <div class="savebar">
               <span class="t2">{t("sk.unsaved")}</span>
               <span class="grow"></span>
               <button class="btn ghost" onclick={() => loadSkill(skill.name)}>{t("sk.revert")}</button>
@@ -276,27 +269,12 @@
           {/if}
         </div>
         {/key}
+      {:else}
+        <p class="t2 pick">{t("sk.pick")}</p>
       {/if}
-
-      {#snippet inspector()}
-        {#if skill && !skill.error}
-          <div class="pane-head"><h2 class="grow trunc">{t("sk.tab.usage")}</h2></div>
-          <div class="pane-body scroll"><div class="insp-body">
-            {@render usage()}
-            {#if editable}
-              <div class="insp-sec manage">
-                <p class="cap">{t("sk.files")}</p>
-                {#if desktop}<button class="btn sm" onclick={() => reveal("folder")}>{t("sk.folder")}</button>{/if}
-                <button class="btn sm ghost danger" onclick={remove}><Icon name="trash" size={14} /> {t("sk.delete")}…</button>
-              </div>
-            {/if}
-          </div></div>
-        {/if}
-      {/snippet}
-    </Panes>
     </div>
   {/if}
-</Page>
+</div>
 
 {#snippet usage()}
   {#if stageInfo}
@@ -330,48 +308,40 @@
 {/snippet}
 
 <style>
-  /* 5.0: the skills list, the editor and the usage as cards; prototype tabs, tonal code areas and try-it result */
-  .pad { padding: 0 4px 14px; }
-  .pane-cards :global(.pane-head) { height: 56px; padding: 0 20px; border-bottom-color: var(--outline-2); }
-  .list { padding: 8px 8px var(--s-9); display: grid; gap: 2px; align-content: start; grid-template-columns: minmax(0, 1fr); }
-  .g-title { padding: 14px 12px 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-  .g-title:first-child { padding-top: var(--s-3); }
-  .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s-4); min-height: 48px; padding: 8px 12px;
-    border: 0; background: none; border-radius: 14px; text-align: left; width: 100%; cursor: pointer; color: var(--text); }
-  .item:hover { background: var(--surface-2); } .item[aria-current="true"] { background: var(--secondary-c); color: var(--on-secondary-c); }
-  .item[aria-current="true"] .sub { color: inherit; opacity: .75; }
+  .sk { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .sk-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: -8px; }
+  .sk-sub { flex: 1 1 280px; min-width: 0; }
+  .sk-cols { display: flex; gap: 20px; align-items: flex-start; min-width: 0; }
+  .list { flex: 0 0 320px; padding: 8px; display: grid; gap: 2px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+  .g-title { padding: 12px 12px 6px; }
+  .g-title:first-child { padding-top: 6px; }
+  .item { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 2px; min-height: 48px; padding: 8px 12px;
+    border: 0; background: none; border-radius: var(--r-m); text-align: left; width: 100%; cursor: pointer; color: var(--text); }
+  .item:hover { background: var(--hover); } .item[aria-current="true"] { background: var(--surface-3); box-shadow: inset 2px 0 0 var(--text); }
   .item b { font-weight: var(--w-medium); }
-  .item .sub { grid-column: 1 / -1; font-size: var(--size-foot); color: var(--text-3); }
+  .item .sub { font-size: var(--size-foot); color: var(--text-3); }
   .item.err b { color: var(--danger); }
-
-  .editor { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-  .editor-head { padding: 20px 24px 14px; display: grid; gap: var(--s-5); flex: none; grid-template-columns: minmax(0, 1fr); }
+  /* one mark for "in use": the tick and the word, no extra dot */
+  .in-use { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ok); white-space: nowrap; }
+  .pick { padding-top: 16px; }
+  .editor { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .editor-head { padding: 20px 24px 14px; display: grid; gap: var(--s-5); grid-template-columns: minmax(0, 1fr); }
   .e-title { display: grid; gap: var(--s-3); grid-template-columns: minmax(0, 1fr); }
-  .e-title h2, .title-input { font: 600 22px/28px var(--font); letter-spacing: -.016em; }
-  .title-input { height: 44px; max-width: 720px; border-radius: 12px; }
-  .desc-input { border-radius: 12px; }
-  .editor .tabs { gap: 2px; padding: 0 12px; border-bottom-color: var(--outline-2); }
-  .editor .tabs > button { height: 44px; padding: 0 14px; font-size: 14px; }
-  .editor .tabs > [aria-selected="true"] { color: var(--primary); }
-  .editor .tabs > [aria-selected="true"]::after { left: 12px; right: 12px; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
-  .editor :global(.btn) { border-radius: 16px; }
-  .editor .banner { border-radius: 16px; }
-  .desc-input { max-width: 880px; }
+  .e-title h2, .title-input { font: 600 20px/26px var(--font); letter-spacing: -.01em; }
+  .title-input { height: 40px; }
   .desc { max-width: var(--w-measure); }
   .meta { font-size: var(--size-foot); }
-  .tab-pane { padding: 18px 24px var(--s-11); display: grid; gap: var(--s-5); align-content: start; grid-template-columns: minmax(0, 1fr); max-width: 1200px; }
-  @container ws (min-width: 1200px) { .narrow-tab { display: none !important; } }
-  .savebar { background: var(--surface); border-top-color: var(--outline-2); padding: 12px 16px; }
-  .savebar .btn { height: 36px; padding: 0 16px; border-radius: 18px; box-shadow: none; font-weight: 600; }
-
+  .editor .tabs { padding: 0 24px; }
+  .tab-pane { padding: 18px 24px 24px; display: grid; gap: var(--s-5); align-content: start; grid-template-columns: minmax(0, 1fr); }
+  .savebar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: var(--surface);
+    border-top: 1px solid var(--outline-2); border-radius: 0 0 var(--r-l) var(--r-l); }
   .tab-pane :global(.field-l) { font-weight: var(--w-semibold); display: flex; align-items: baseline; gap: var(--s-4); justify-content: space-between; }
   .tab-pane :global(.vars) { font-weight: var(--w-regular); font-size: var(--size-foot); }
-  .tab-pane :global(.code-area) { font: var(--w-regular) 12.5px/20px var(--mono); padding: var(--s-6); border-radius: 16px; background: var(--surface-2);
-    border-color: transparent; max-width: 110ch; tab-size: 2; resize: vertical; }
-  .tab-pane :global(.code-area:focus) { border-color: var(--primary); background: var(--surface); }
-  .history { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; grid-template-columns: minmax(0, 1fr); }
+  .tab-pane :global(.code-area) { font: var(--w-regular) 12.5px/20px var(--mono); padding: var(--s-6); border-radius: var(--r-m); background: var(--surface-2);
+    tab-size: 2; resize: vertical; }
+  .history { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
   .spacer { flex: 1; }
-  .contract { font: var(--w-regular) 12.5px/20px var(--mono); padding: var(--s-6); border-radius: 16px; background: var(--surface-2); white-space: pre-wrap; margin: 0; max-width: 110ch; overflow-x: auto; }
+  .contract { font: var(--w-regular) 12.5px/20px var(--mono); padding: var(--s-6); border-radius: var(--r-m); background: var(--surface-2); white-space: pre-wrap; margin: 0; overflow-x: auto; }
   .history li { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) 0; border-bottom: 1px solid var(--outline-2); flex-wrap: wrap; }
   .history .h-text { border-bottom: 0; }
   .usage { display: grid; gap: var(--s-5); grid-template-columns: minmax(0, 1fr); }
@@ -379,5 +349,7 @@
   .u-row .ring { margin-top: 2px; }
   .u-row b { font-weight: var(--w-medium); }
   .u-row .btn { margin-top: var(--s-3); }
-  .manage { justify-items: start; }
+  .manage { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--outline-2); }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  @media (max-width: 1100px) { .sk-cols { flex-direction: column; align-items: stretch; } .list { flex-basis: auto; } }
 </style>

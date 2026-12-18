@@ -1,35 +1,30 @@
 <script>
-  // Встречи (spec 5.0 C2, prototype-v5 pageMeetings): the home page. The meeting list
-  // (search, sort) and the details panel (tabs, in-place rename). Hosts the import picker, the window-wide
-  // drop zone, the recording consent sheet and the microphone choice.
+  // Встречи (6.1): the home page. A table of the project's meetings (kind, search, order; a menu on each row,
+  // rename in the row, Delete with "Вернуть" and ⌘Z) and a preview of the selected one's recap on the right.
+  // Hosts the import picker and the window-wide drop zone.
   import { keyOf } from "../lib/keys.js";
   import Icon from "../components/Icon.svelte";
-  import Page from "../components/Page.svelte";
   import PopMenu from "../components/PopMenu.svelte";
-  import FirstRun from "../components/FirstRun.svelte";
   import Recap from "../components/Recap.svelte";
   import MeetingLang from "../components/MeetingLang.svelte";
   import TranscribeButton from "../components/TranscribeButton.svelte";
   import { api } from "../lib/api.js";
-  import { cap, importFiles, transcribeSaved, loadMics, askThenRecord, confirmConsent, stopRecording } from "../lib/capture.svelte.js";
-  import { fmtDate, fmtTime, renderMarkdown, speakerClass, speakerDisplay } from "../lib/format.js";
-  import { audioLabel, fmtBytes, saveAudio } from "../lib/audio.js";
-  import { app, t, go, loadSources, toast, rememberSource, currentProject, saveOptions, asrModelFor, asrLangs } from "../lib/state.svelte.js";
+  import { cap, importFiles, transcribeSaved, askThenRecord } from "../lib/capture.svelte.js";
+  import { fmtDate, fmtTime, speakerDisplay } from "../lib/format.js";
+  import { failureTitle } from "../lib/errors.js";
+  import { app, t, go, loadSources, toast, rememberSource, currentProject, asrModelFor, asrLangs } from "../lib/state.svelte.js";
 
   let selectedId = $state(null);
   let query = $state("");
   let sort = $state("new");
+  let kind = $state("all");
   let hits = $state(null);               // ids from the server search, in its order; null while there is no query
-  let tab = $state("summary");
-  let recOpen = $state(false);
-  let recWrap = $state(null);
-  let recChev = $state(null);
   let fileInput = $state(null);
   let dragging = $state(0);
-  let titleEl = $state(null);
+  let renaming = $state(null);           // id of the row being renamed
+  let draft = $state("");
 
-  $effect(() => { app.device.desktop; loadMics(); });
-  $effect(() => { app.currentProjectId; selectedId = null; query = ""; });
+  $effect(() => { app.currentProjectId; selectedId = null; query = ""; kind = "all"; });
 
   // ── the list ──────────────────────────────────────────────────────────────
   const SORTS = { new: (a, b) => (b.created_at || 0) - (a.created_at || 0), old: (a, b) => (a.created_at || 0) - (b.created_at || 0),
@@ -38,7 +33,7 @@
   // Search goes through the server (titles, the source text, segments); without a query the list sorts here.
   $effect(() => {
     const q = needleQ, s = sort, pid = app.currentProjectId;
-    app.sources;                                     // refresh the hits when the list changes
+    app.sources;
     if (!q || !pid) { hits = null; return; }
     const timer = setTimeout(() => {
       api(`/api/projects/${pid}/sources?q=${encodeURIComponent(q)}&sort=${s}`)
@@ -46,8 +41,9 @@
     }, 180);
     return () => clearTimeout(timer);
   });
-  const rows = $derived(hits ? hits.map(id => app.sources.find(s => s.id === id)).filter(Boolean)
-                             : [...app.sources].sort(SORTS[sort]));
+  const KINDS = ["all", "recording", "import", "text"];
+  const rows = $derived((hits ? hits.map(id => app.sources.find(s => s.id === id)).filter(Boolean) : [...app.sources].sort(SORTS[sort]))
+    .filter(s => kind === "all" || s.tags === kind));
   const selected = $derived(rows.find(s => s.id === selectedId) || null);
   $effect(() => { if (!selected && rows.length) selectedId = rows[0].id; });
 
@@ -59,25 +55,29 @@
     return () => clearInterval(timer);
   });
 
-  const kindIcon = s => ({ recording: "mic", import: "upload" }[s.tags] || "doc");
   const people = s => (s.people ? s.people.split(", ").map(l => speakerDisplay(l, null, t)).join(", ") : "");
+  // The line under a title, always in this order: the state (when it is not Ready) · who spoke · the length (when its
+  // column is hidden). The kind is the icon before the title.
+  const TYPE_ICON = { recording: "mic", import: "upload", text: "doc" };
+  const progress = s => (app.jobs[s.id] ? Math.round(app.jobs[s.id].progress || 0) : null);
   function stateOf(s) {
-    if (s.status === "recording") return { cls: "rec", text: t("rec.recording"), dot: true };
-    if (s.status === "processing") return { cls: "warn", text: app.jobs[s.id] ? t("meet.st.processing", { p: Math.round(app.jobs[s.id].progress || 0) }) : t("meet.st.processing_q") };
+    if (s.status === "recording") return { cls: "rec", text: t("rec.recording") };
+    if (s.status === "processing") return { cls: "run", text: progress(s) != null ? t("meet.st.processing", { p: progress(s) }) : t("meet.st.processing_q") };
     if (s.status === "failed") return { cls: "danger", text: t("src.st.failed"), tip: s.error || "" };
-    if (s.status === "recorded") return { cls: "", text: t("meet.st.raw") };
-    return { cls: "ok", text: t("src.st.ready") };
+    if (s.status === "recorded") return { cls: "warn", text: t("meet.st.raw") };
+    return { cls: "ok", text: t("meet.st.ready") };
   }
+  const when = s => `${fmtDate(s.created_at, app.lang)}`;
 
   function open(id) { rememberSource(id); go(`/meeting/${id}`); }
-  function pick(id) { if (id !== selectedId) { selectedId = id; tab = "summary"; } }
+  function pick(id) { selectedId = id; }
 
   // ── header ──────────────────────────────────────────────────────
   const project = $derived(currentProject());
-  const sub = $derived([project?.name || "", t("meet.count", { n: app.sources.length })].filter(Boolean).join(" · "));
+  const sub = $derived(t("meet.in_project", { count: t("meet.count", { n: app.sources.length }), name: project?.name || "" }));
 
-  // ── the panel ─────────────────────────────────────────────────────────────
-  let detail = $state(null);             // GET /api/sources/<id>: summary, segments, audio files
+  // ── the preview ───────────────────────────────────────────────────────────
+  let detail = $state(null);
   $effect(() => {
     const id = selectedId, sel = selected;
     if (!id || !sel) { detail = null; return; }
@@ -85,69 +85,6 @@
     api(`/api/sources/${id}`).then(b => { if (selectedId === id) detail = b; }).catch(() => {});
   });
   const cur = $derived(detail && detail.id === selectedId ? detail : null);
-
-  // The title is edited in place: blur or Enter saves, Escape puts it back.
-  $effect(() => {
-    const title = selected?.title || "";
-    if (titleEl && document.activeElement !== titleEl) titleEl.textContent = title;
-  });
-  async function saveTitle() {
-    const sel = selected;
-    if (!sel || !titleEl) return;
-    const title = (titleEl.textContent || "").replace(/\s+/g, " ").trim();
-    if (!title || title === sel.title) { titleEl.textContent = sel.title; return; }
-    try {
-      await api(`/api/sources/${sel.id}`, { method: "PATCH", body: { title } });
-      const row = app.sources.find(x => x.id === sel.id);
-      if (row) row.title = title;
-      toast(t("meet.renamed"));
-    } catch (err) { titleEl.textContent = sel.title; toast(err.message, { kind: "danger" }); }
-  }
-  function titleKey(e) {
-    if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
-    else if (e.key === "Escape") { e.preventDefault(); e.currentTarget.textContent = selected?.title || ""; e.currentTarget.blur(); }
-  }
-  function startRename() {
-    if (!titleEl) return;
-    titleEl.focus();
-    const range = document.createRange();
-    range.selectNodeContents(titleEl);
-    const sel = window.getSelection();
-    sel.removeAllRanges(); sel.addRange(range);
-  }
-
-  async function remove(src) {
-    try {
-      await api(`/api/sources/${src.id}`, { method: "DELETE" });
-      await loadSources();
-      toast(t("sources.deleted", { title: src.title }), {
-        action: t("sources.undo"),
-        onAction: async () => { await api(`/api/sources/${src.id}/restore`, { method: "POST" }); await loadSources(); },
-      });
-    } catch (err) { toast(err.message, { kind: "danger" }); }
-  }
-  // The raw state saves the main file (both sides of a recording, or the imported file); the menu offers each one.
-  function saveMainAudio() {
-    const f = cur?.audio_files?.[0];
-    if (f) saveAudio(cur, f).catch(e => toast(String(e?.message || e), { kind: "danger" }));
-  }
-  const audioItems = $derived((cur?.audio_files || []).map((f, _, all) =>
-    ({ value: "audio:" + f.id, label: audioLabel(f, all.length), icon: "download", hint: fmtBytes(f.size) })));
-  const moreItems = $derived(!selected ? [] : [
-    ...(audioItems.length ? [...audioItems, { sep: true }] : []),
-    { value: "rename", label: t("sources.rename"), icon: "pencil" },
-    { sep: true },
-    { value: "delete", label: t("sources.delete"), icon: "trash", danger: true },
-  ]);
-  function more(v) {
-    const sel = selected;
-    if (!sel) return;
-    if (v === "rename") requestAnimationFrame(startRename);
-    else if (v === "delete") remove(sel);
-    else if (v.startsWith("audio:") && cur) { const f = cur.audio_files.find(x => x.id === v.slice(6)); if (f) saveAudio(cur, f); }
-  }
-
-  // Резюме: the recap in the chosen style; its [Name, mm:ss] references open the meeting at that line.
   async function reloadDetail() {
     const id = selectedId;
     if (id) { const b = await api(`/api/sources/${id}`).catch(() => null); if (b && selectedId === id) detail = b; }
@@ -160,96 +97,84 @@
     rememberSource(cur.id);
     go(idx == null ? `/meeting/${cur.id}` : `/meeting/${cur.id}/seg/${idx}`);
   }
+  const speakers = $derived(cur ? new Set(cur.segments.map(x => x.speaker).filter(Boolean)).size : 0);
+  const previewMeta = $derived(!selected ? "" : [fmtDate(selected.created_at, app.lang), selected.duration ? fmtTime(selected.duration) : "",
+    speakers ? t("meet.speakers_n", { n: speakers }) : ""].filter(Boolean).join(" · "));
 
-  // Транскрипт: read-only lines; a search highlights hits and counts them.
-  let find = $state("");
-  $effect(() => { selectedId; find = ""; });
-  const speakerOrder = $derived(cur ? [...new Set(cur.segments.map(x => x.speaker).filter(Boolean))] : []);
-  const needle = $derived(find.trim().toLowerCase());
-  function pieces(seg) {
-    if (!needle) return [{ t: seg.text }];
-    const out = [], low = seg.text.toLowerCase();
-    let at = 0, i;
-    while ((i = low.indexOf(needle, at)) >= 0) {
-      if (i > at) out.push({ t: seg.text.slice(at, i) });
-      out.push({ t: seg.text.slice(i, i + needle.length), h: true });
-      at = i + needle.length;
-    }
-    if (at < seg.text.length) out.push({ t: seg.text.slice(at) });
-    return out;
+  // ── row actions: rename in place, copy the text, delete with undo ─────────
+  function startRename(s) { renaming = s.id; draft = s.title; requestAnimationFrame(() => document.getElementById(`rn-${s.id}`)?.select()); }
+  async function saveRename(s) {
+    const title = draft.replace(/\s+/g, " ").trim();
+    renaming = null;
+    if (!title || title === s.title) return;
+    try {
+      await api(`/api/sources/${s.id}`, { method: "PATCH", body: { title } });
+      const row = app.sources.find(x => x.id === s.id);
+      if (row) row.title = title;
+      toast(t("meet.renamed"));
+    } catch (err) { toast(err.message, { kind: "danger" }); }
   }
-  const hitCount = $derived.by(() => {
-    if (!needle || !cur) return 0;
-    let n = 0;
-    for (const seg of cur.segments) { const low = seg.text.toLowerCase(); let i = -1; while ((i = low.indexOf(needle, i + 1)) >= 0) n++; }
-    return n;
-  });
+  function renameKey(e, s) {
+    if (e.key === "Enter") { e.preventDefault(); saveRename(s); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); renaming = null; }
+  }
+  async function copyText(s) {
+    try {
+      const b = await api(`/api/sources/${s.id}`);
+      await navigator.clipboard.writeText(b.text || b.segments.map(x => x.text).join("\n"));
+      toast(t("meet.copied"));
+    } catch (err) { toast(err.message, { kind: "danger" }); }
+  }
+  async function remove(s) {
+    const i = rows.findIndex(x => x.id === s.id);
+    try {
+      await api(`/api/sources/${s.id}`, { method: "DELETE" });
+      if (selectedId === s.id) selectedId = (rows[i + 1] || rows[i - 1])?.id || null;
+      await loadSources();
+      toast(t("sources.deleted", { title: s.title }), {
+        action: t("sources.undo"),
+        onAction: async () => { await api(`/api/sources/${s.id}/restore`, { method: "POST" }); await loadSources(); selectedId = s.id; },
+      });
+    } catch (err) { toast(err.message, { kind: "danger" }); }
+  }
+  const rowItems = s => [
+    { value: "rename", label: t("sources.rename"), icon: "pencil", hint: "F2" },
+    ...(s.status === "ready" ? [{ value: "copy", label: t("tr.copy_text"), icon: "copy" }] : []),
+    { sep: true },
+    { value: "delete", label: t("sources.delete"), icon: "trash", danger: true, hint: "⌫" },
+  ];
+  function rowAction(s, v) {
+    pick(s.id);
+    if (v === "rename") startRename(s);
+    else if (v === "copy") copyText(s);
+    else if (v === "delete") remove(s);
+  }
 
-  // ── keys, drop, recording ────────────────────────────────────────────────
+  // ── keys, drop ─────────────────────────────────────────────────────────────
   function onKey(e) {
     const key = keyOf(e);
-    if (app.route.name !== "meetings" || app.palette || e.target.closest("input, textarea, select, [contenteditable], .menu")) return;
+    if (app.route.name !== "meetings" || app.palette || cap.consentAsk || e.target.closest("input, textarea, select, [contenteditable], .menu")) return;
     if ((e.metaKey || e.ctrlKey) && (key === "o" || key === "O")) { e.preventDefault(); fileInput?.click(); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const i = rows.findIndex(x => x.id === selectedId);
     if (key === "ArrowDown" || key === "j") { if (rows[i + 1]) pick(rows[i + 1].id); }
     else if (key === "ArrowUp" || key === "k") { if (i > 0) pick(rows[i - 1].id); }
     else if (key === "Enter" && selected) open(selected.id);
-    else if (key === "Escape") { recOpen = false; impOpen = false; }
+    else if (key === "F2" && selected) startRename(selected);
+    else if ((key === "Delete" || key === "Backspace") && selected && selected.status !== "recording") remove(selected);
     else return;
     e.preventDefault();
     requestAnimationFrame(() => document.getElementById(`src-${selectedId}`)?.scrollIntoView({ block: "nearest" }));
   }
-  function onDoc(e) {
-    if (recOpen && recWrap && !recWrap.contains(e.target)) recOpen = false;
-    if (impOpen && impWrap && !impWrap.contains(e.target)) impOpen = false;
-  }
+  const hasFiles = e => [...(e.dataTransfer?.types || [])].includes("Files");
+
   // The import menu (5.0.5): the language the audio is transcribed in, then the file picker.
   let impOpen = $state(false);
   let impWrap = $state(null);
-  let impChev = $state(null);
+  function onDoc(e) { if (impOpen && impWrap && !impWrap.contains(e.target)) impOpen = false; }
   function pickFiles() { impOpen = false; fileInput?.click(); }
-  function closeImp() { impOpen = false; impChev?.focus(); }
-  const hasFiles = e => [...(e.dataTransfer?.types || [])].includes("Files");
-  function record() { recOpen = false; askThenRecord(); }
-  function closeRec() { recOpen = false; recChev?.focus(); }
-
-  // ── the record panel: microphone, one line for system audio, the meeting's language, who-said-what ──────
-  // The model list, CPU/GPU live in Settings → Модели only.
-  const macDesktop = $derived(app.device.desktop && app.health?.platform === "darwin");
-  let sysPerm = $state("");              // /api/permissions system_audio, on the macOS desktop only
-  let sysHint = $state("");
-  let sysAsking = $state(false);
-  $effect(() => {
-    if (recOpen && macDesktop) api("/api/permissions").then(p => (sysPerm = p.system_audio)).catch(() => {});
-  });
-  async function allowSystemAudio() {
-    sysAsking = true;
-    try {
-      const r = await api("/api/permissions/request/system_audio", { method: "POST" });
-      sysPerm = r.system_audio; sysHint = r.hint || "";
-    } catch (err) { toast(err.message, { kind: "danger" }); }
-    finally { sysAsking = false; }
-  }
-  function openModels() { recOpen = false; impOpen = false; go("/settings/models"); }
+  function openModels() { impOpen = false; go("/settings/models"); }
 </script>
-
-<!-- After stop the live lines stay until the full transcript replaces them, and stay as the rough version when the full
-     pass failed or has not run (5.0.5). -->
-{#snippet roughLines(note)}
-  {@const rough = (cur?.segments || []).filter(x => x.provisional)}
-  {#if rough.length}
-    <div class="rough-lines">
-      <p class="rough-note">{t(note)}</p>
-      {#each rough as seg (seg.idx)}
-        <div class="line rough">
-          <span class="lt num">{seg.start != null ? fmtTime(seg.start) : ""}</span>
-          <div>{#if seg.speaker}<span class="spk {speakerClass(seg.speaker, speakerOrder)}">{speakerDisplay(seg.speaker, seg.speaker_name, t)}</span>{" "}{/if}<span class="tx">{seg.text}</span></div>
-        </div>
-      {/each}
-    </div>
-  {/if}
-{/snippet}
 
 <svelte:window onkeydown={onKey}
   ondragenter={e => { if (hasFiles(e)) { e.preventDefault(); dragging++; } }}
@@ -262,336 +187,210 @@
 <input type="file" multiple class="hidden" bind:this={fileInput} aria-label={t("meet.import")}
        onchange={e => { importFiles(e.currentTarget.files); e.currentTarget.value = ""; }} />
 
-<Page title={t("nav.meetings")} {sub} record={false} card={false}>
-  {#snippet actions()}
-    <span class="imp-wrap" bind:this={impWrap}>
-      <button class="btn lg outlined" class:imain={asrLangs().length > 1} onclick={() => fileInput.click()} disabled={cap.uploading} title="⌘O">
-        {#if cap.uploading}<span class="spinner"></span>{:else}<Icon name="upload" size={16} />{/if} {t("meet.import")}</button>
-      {#if asrLangs().length > 1}<button class="btn lg outlined ichev" bind:this={impChev} onclick={() => { impOpen = !impOpen; recOpen = false; }} aria-expanded={impOpen}
-              aria-haspopup="dialog" aria-label={t("meet.imp_options")} title={t("meet.imp_options")} disabled={cap.uploading}><Icon name="chevd" size={14} /></button>{/if}
-      {#if impOpen}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div class="menu right rec-pop imp-pop" role="dialog" aria-labelledby="imp-pop-title" tabindex="-1"
-             onkeydown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeImp(); } }}>
-          <h3 class="rp-title" id="imp-pop-title">{t("meet.imp_title")}</h3>
-          <MeetingLang onsettings={openModels} />
-          <p class="hint">{t("meet.imp_hint")}</p>
-          <button class="btn lg primary rp-start" onclick={pickFiles}><Icon name="upload" size={16} /> {t("meet.imp_pick")}</button>
-        </div>
-      {/if}
-    </span>
-    <span class="rec-wrap" bind:this={recWrap}>
-      {#if cap.recording}
-        <button class="btn lg rec" onclick={stopRecording}><i class="recdot sq"></i> {t("rec.stop_save")}</button>
-      {:else}
-        <button class="btn lg rec rmain" onclick={record}><i class="recdot"></i> {t("shell.record")}</button>
-        <button class="btn lg rec chev" bind:this={recChev} onclick={() => { recOpen = !recOpen; impOpen = false; }} aria-expanded={recOpen} aria-haspopup="dialog"
-                aria-label={t("meet.rec_options")} title={t("meet.rec_options")}><Icon name="chevd" size={14} /></button>
-      {/if}
-      {#if recOpen}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div class="menu right rec-pop" role="dialog" aria-labelledby="rec-pop-title" tabindex="-1"
-             onkeydown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRec(); } }}>
-          <h3 class="rp-title" id="rec-pop-title">{t("shell.record")}</h3>
-          <div class="field">
-            <label class="label" for="rec-mic">{t("rec.mic")}</label>
-            <select class="select" id="rec-mic" bind:value={cap.mic}>
-              <option value="">{t("rec.mic_default")}</option>
-              {#each cap.mics as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
-            </select>
-          </div>
-          <div class="rp-line rp-sys" data-sys={macDesktop ? sysPerm || "loading" : "info"}>
-            <Icon name="wave" size={16} />
-            {#if !macDesktop}
-              <span class="grow t2">{app.device.desktop ? t("sources.record.desc") : t("sources.record.desc_browser")}</span>
-            {:else if sysPerm === "granted"}
-              <span class="grow">{t("meet.rp.sys_on")}</span>
-            {:else if sysPerm === "unsupported"}
-              <span class="grow t2">{t("meet.rp.sys_na")}</span>
-            {:else if sysPerm}
-              <span class="grow">{t("meet.rp.sys_off")}</span>
-              <button class="linkish" onclick={allowSystemAudio} disabled={sysAsking}>
-                {#if sysAsking}<span class="spinner"></span>{/if}{t("perm.allow")}</button>
-            {:else}
-              <span class="grow t3">{t("meet.rp.sys_checking")}</span>
-            {/if}
-          </div>
-          {#if macDesktop && sysHint === "no_audio" && sysPerm !== "granted"}
-            <p class="hint rp-note" role="status">{t("perm.no_audio_hint")}</p>
-          {:else if macDesktop && sysPerm === "denied"}
-            <p class="hint rp-note">{t("perm.denied_hint")}</p>
-          {/if}
-          <MeetingLang onsettings={openModels} />
-          <label class="rp-switch"><span><b>{t("opt.diarize")}</b><span class="hint">{t("opt.diarize_d")}</span></span>
-            <input type="checkbox" class="switch" bind:checked={app.options.diarize} onchange={saveOptions} /></label>
-          <button class="btn lg primary rp-start" onclick={record}><i class="recdot"></i> {t("rec.start")}</button>
-        </div>
-      {/if}
-    </span>
-  {/snippet}
-
-  <div class="home">
-    <div class="meetings" class:solo={!app.sources.length}>
-      <section class="card list-card" id="t-list" aria-label={t("nav.meetings")}>
-        {#if cap.error}
-          <div class="banner danger notice"><Icon name="warn" /><span class="grow">{cap.error}</span>
-            <button class="btn sm ghost" onclick={() => (cap.error = "")}>{t("src.dismiss")}</button></div>
-        {/if}
-        {#if !app.sources.length}
-          <div class="scroll grow"><FirstRun onRecord={askThenRecord} onImport={() => fileInput.click()} /></div>
-        {:else}
-          <div class="list-tools">
-            <label class="msearch grow"><Icon name="search" size={16} />
-              <input type="search" bind:value={query} placeholder={t("meet.search")} aria-label={t("meet.search")}
-                     onkeydown={e => { if (e.key === "Escape") { query = ""; e.currentTarget.blur(); } }} /></label>
-            <div class="mseg" role="group" aria-label={t("meet.sort")}>
-              {#each ["new", "old", "az"] as k (k)}
-                <button class:on={sort === k} aria-pressed={sort === k} onclick={() => (sort = k)}>{t("meet.sort." + k)}</button>
-              {/each}
-            </div>
-          </div>
-          <div class="scroll grow rows" role="listbox" aria-label={t("nav.meetings")}>
-            {#each rows as m (m.id)}
-              {@const st = stateOf(m)}
-              {@const who = people(m)}
-              <div id="src-{m.id}" class="mrow item" class:on={m.id === selectedId} data-id={m.id} role="option" tabindex="-1"
-                   aria-selected={m.id === selectedId} onclick={() => pick(m.id)} ondblclick={() => open(m.id)}
-                   onkeydown={e => { if (e.key === "Enter") open(m.id); }}>
-                <span class="ic"><Icon name={kindIcon(m)} size={20} /></span>
-                <div class="grow">
-                  <h3 class="trunc" title={m.title}>{m.title}</h3>
-                  <div class="meta"><span class="num">{fmtDate(m.created_at, app.lang)}</span>
-                    {#if m.duration}<span>·</span><span class="num">{fmtTime(m.duration)}</span>{/if}
-                    {#if who}<span>·</span><span class="trunc who">{who}</span>{/if}
-                    <span class="tag">{t("meet.tag." + m.tags)}</span></div>
-                </div>
-                <div class="right">
-                  <span class="tag {st.cls}" title={st.tip || undefined}>{#if st.dot}<i class="live-dot"></i>{/if}{st.text}</span>
-                </div>
-              </div>
-            {:else}
-              <div class="empty"><p>{t("meet.none_found", { q: needleQ })}</p></div>
-            {/each}
+<div class="home">
+  <section class="list" aria-label={t("nav.meetings")}>
+    <div class="head">
+      <div class="h1row">
+        <h1 class="screen-title">{t("nav.meetings")}</h1>
+        <!-- an empty project offers its import in the empty state, once -->
+        <span class="imp-wrap" bind:this={impWrap} class:hidden={!app.sources.length}>
+        <button class="btn" onclick={() => (asrLangs().length > 1 ? (impOpen = !impOpen) : fileInput.click())} disabled={cap.uploading}
+                title="⌘O" aria-haspopup={asrLangs().length > 1 ? "dialog" : undefined} aria-expanded={asrLangs().length > 1 ? impOpen : undefined}>
+          {#if cap.uploading}<span class="spinner"></span>{:else}<Icon name="upload" size={16} />{/if} {t("meet.import")}</button>
+        {#if impOpen}
+          <div class="menu right imp-pop" role="dialog" aria-labelledby="imp-pop-title">
+            <h3 class="rp-title" id="imp-pop-title">{t("meet.imp_title")}</h3>
+            <MeetingLang onsettings={openModels} />
+            <p class="hint">{t("meet.imp_hint")}</p>
+            <button class="btn primary" onclick={pickFiles}><Icon name="upload" size={16} /> {t("meet.imp_pick")}</button>
           </div>
         {/if}
-      </section>
-
-      {#if selected}
-        {@const st = stateOf(selected)}
-        {@const who = people(selected)}
-        <aside class="card panel" aria-label={selected.title}>
-          <div class="panel-head">
-            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-            <h2 contenteditable="true" spellcheck="false" bind:this={titleEl} title={t("meet.title_tip")} aria-label={t("sources.rename")}
-                onblur={saveTitle} onkeydown={titleKey}></h2>
-            <div class="meta"><span class="num">{fmtDate(selected.created_at, app.lang)}</span>
-              {#if selected.duration}<span class="num">{fmtTime(selected.duration)}</span>{/if}
-              {#if who}<span>{who}</span>{/if}
-              {#if selected.asr_model?.startsWith("multilingual")}<span class="tag ml-tag" title={selected.asr_model}>{t("mlang.multi")}</span>{/if}</div>
-          </div>
-          <div class="mtabs" role="tablist">
-            {#each [["summary", t("meet.tab.summary")], ["transcript", t("meet.tab.transcript")], ["notes", t("meet.tab.notes")]] as [k, label] (k)}
-              <button role="tab" class:on={tab === k} aria-selected={tab === k} onclick={() => (tab = k)}>{label}</button>
-            {/each}
-          </div>
-          <div class="panel-body scroll">
-            {#if selected.status === "recording"}
-              <div class="empty"><p><span class="tag rec"><i class="live-dot"></i>{t("rec.recording")}</span></p>
-                <p class="t3 small">{t("live.panel_hint")}</p></div>
-            {:else if selected.status === "processing"}
-              <div class="empty"><span class="spinner"></span>
-                <p>{st.text}{#if app.jobs[selected.id]?.eta} · {app.jobs[selected.id].eta}{/if}</p>
-                <p class="t3 small">{t("meet.keep_working")}</p></div>
-              {@render roughLines("live.kept_processing")}
-            {:else if selected.status === "recorded" || (selected.status === "failed" && selected.audio_file)}
-              <div class="empty">
-                {#if selected.status === "failed" && selected.error}<div class="banner danger"><Icon name="warn" /><span class="grow">{selected.error}</span></div>{/if}
-                <p>{t("meet.raw")}</p>
-                <div class="acts">
-                  <TranscribeButton cls="btn tonal tr-go" text={t("meet.transcribe")} onpick={l => transcribeSaved(selected.id, asrModelFor(l))} />
-                  {#if cur?.audio_files?.length}<button class="btn" onclick={saveMainAudio}><Icon name="download" size={14} /> {t("tr.save_audio")}</button>{/if}
-                </div>
-              </div>
-              {@render roughLines("live.kept_rough")}
-            {:else if selected.status === "failed"}
-              <div class="banner danger"><Icon name="warn" /><span class="grow">{selected.error || t("src.st.failed")}</span></div>
-              {@render roughLines("live.kept_rough")}
-            {:else if tab === "summary"}
-              {#if cur}<Recap source={cur} onref={openAt} onchange={reloadDetail} />{/if}
-            {:else if tab === "transcript"}
-              <div class="find-row">
-                <label class="msearch sm grow"><Icon name="search" size={14} />
-                  <input type="search" bind:value={find} placeholder={t("meet.find")} aria-label={t("meet.find")} /></label>
-                {#if needle}<span class="t3 num">{t("meet.hits", { n: hitCount })}</span>{/if}
-              </div>
-              {#if cur}
-                {#each cur.segments as seg (seg.idx)}
-                  <div class="line">
-                    <span class="lt num">{seg.start != null ? fmtTime(seg.start) : ""}</span>
-                    <div>
-                      {#if seg.speaker}<span class="spk {speakerClass(seg.speaker, speakerOrder)}">{speakerDisplay(seg.speaker, seg.speaker_name, t)}</span>{" "}{/if}<span
-                        class="tx">{#each pieces(seg) as p, k (k)}<span class:hit={p.h}>{p.t}</span>{/each}</span>
-                    </div>
-                  </div>
-                {:else}
-                  <div class="empty"><p>{t("tr.no_segments")}</p></div>
-                {/each}
-              {/if}
-            {:else if tab === "notes"}
-              {#if cur?.notes?.trim()}
-                <div class="md notes-view">{@html renderMarkdown(cur.notes)}</div>
-                <p class="hint">{t("nt.panel_foot")} · <button class="link" onclick={() => open(selected.id)}>{t("nt.edit_link")}</button></p>
-              {:else if cur}
-                <div class="empty"><p>{t("nt.empty")}</p>
-                  <button class="btn" onclick={() => open(selected.id)}><Icon name="pencil" size={14} /> {t("nt.write")}</button></div>
-              {/if}
-            {/if}
-          </div>
-          <div class="panel-foot">
-            <button class="btn lg primary" onclick={() => open(selected.id)} disabled={selected.status === "processing" && !selected.duration}>
-              {t("meet.open")} <Icon name="arrow" size={14} /></button>
-            <span class="up"><PopMenu cls="btn lg ghost icon" icon="more" chevron="" ariaLabel={t("tr.more")} title={t("tr.more")} align="right"
-                              items={moreItems} onpick={more} /></span>
-          </div>
-        </aside>
-      {/if}
+        </span>
+      </div>
+      <p class="screen-sub">{app.sources.length ? sub : t("meet.empty_sub", { name: project?.name || "" })}</p>
     </div>
-  </div>
-</Page>
+
+    {#if cap.error}
+      <div class="banner danger"><Icon name="warn" /><span class="grow">{cap.error}</span>
+        <button class="btn sm ghost" onclick={() => (cap.error = "")}>{t("src.dismiss")}</button></div>
+    {/if}
+
+    {#if !app.sources.length}
+      <div class="card first" id="t-list">
+        <div class="empty-glyph"><Icon name="mic" size={22} /></div>
+        <h2>{t("meet.empty_title")}</h2>
+        <p>{t("meet.empty_d")}</p>
+        <div class="acts">
+          <button class="btn lg rec" onclick={askThenRecord}><i class="dotr"></i>{t("shell.record")} <span class="mono k">⌘R</span></button>
+          <button class="btn lg" onclick={() => fileInput.click()}><Icon name="upload" size={16} /> {t("meet.empty_import")}</button>
+        </div>
+        <p class="drop">{t("meet.empty_drop")}</p>
+      </div>
+    {:else}
+      <div class="tools">
+        <div class="seg" role="group" aria-label={t("meet.kind")}>
+          {#each KINDS as k (k)}<button aria-pressed={kind === k} onclick={() => (kind = k)}>{t("meet.kind." + k)}</button>{/each}
+        </div>
+        <label class="search grow"><Icon name="search" size={16} />
+          <input type="search" bind:value={query} placeholder={t("meet.search")} aria-label={t("meet.search")}
+                 onkeydown={e => { if (e.key === "Escape") { query = ""; e.currentTarget.blur(); } }} /></label>
+        <PopMenu cls="btn sortbtn" text={t("meet.sort." + sort)} chevron="chevd" value={sort} align="right" ariaLabel={t("meet.sort")}
+                 items={["new", "old", "az"].map(k => ({ value: k, label: t("meet.sort." + k) }))} onpick={v => (sort = v)} />
+      </div>
+
+      <div class="card table" id="t-list">
+        <div class="tr th" aria-hidden="true">
+          <span class="cap">{t("meet.col.title")}</span><span class="cap c-date">{t("meet.col.date")}</span><span class="cap c-len">{t("meet.col.len")}</span>
+          <span></span><span></span>
+        </div>
+        <div class="rows scroll" role="listbox" aria-label={t("nav.meetings")}>
+          {#each rows as m (m.id)}
+            {@const st = stateOf(m)}
+            <div id="src-{m.id}" class="tr" class:on={m.id === selectedId} role="option" tabindex="-1" aria-selected={m.id === selectedId}
+                 onclick={() => pick(m.id)} ondblclick={() => renaming !== m.id && open(m.id)}
+                 onkeydown={e => { if (e.key === "Enter" && renaming !== m.id) open(m.id); }}>
+              <span class="ttl">
+                {#if renaming === m.id}
+                  <label class="search rn"><input id="rn-{m.id}" bind:value={draft} aria-label={t("sources.rename")}
+                                                  onkeydown={e => renameKey(e, m)} onblur={() => saveRename(m)} /></label>
+                  <span class="hint">{t("meet.rename_hint")}</span>
+                {:else}
+                  <span class="tline"><span class="kind" title={t("meet.tag." + m.tags)}><Icon name={TYPE_ICON[m.tags] || "doc"} size={14} /></span>
+                    <b class="trunc" title={m.title}>{m.title}</b></span>
+                  <span class="sub trunc">{#each [st.cls !== "ok" ? st : null, people(m) ? { text: people(m) } : null].filter(Boolean) as part, i (i)}{#if i}{" · "}{/if}<span class={part.cls ? "st-" + part.cls : ""}>{part.text}</span>{/each}<span class="s-len">{m.duration ? (st.cls !== "ok" || people(m) ? " · " : "") + fmtTime(m.duration) : ""}</span></span>
+                {/if}
+              </span>
+              <span class="mono t2 c-date">{when(m)}</span>
+              <span class="mono t2 c-len">{m.duration ? fmtTime(m.duration) : "—"}</span>
+              <!-- the state is a dot; what it means is its tooltip, the line under the title (when it is not Ready) and the preview -->
+              <span class="status {st.cls} dot-only" title={st.tip ? `${st.text}: ${st.tip}` : st.text} aria-label={st.text}></span>
+              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+              <span class="more" onclick={e => e.stopPropagation()}>
+                <PopMenu cls="btn ghost icon sm morebtn" icon="more" chevron="" align="right" fixed ariaLabel={t("meet.more", { title: m.title })}
+                         title={t("tr.more")} items={rowItems(m)} onpick={v => rowAction(m, v)} />
+              </span>
+            </div>
+          {:else}
+            <div class="empty"><p>{t("meet.none_found", { q: needleQ })}</p></div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+  </section>
+
+  {#if selected}
+    <aside class="pv scroll" aria-label={t("meet.preview")}>
+      <div>
+        <p class="cap">{t("meet.preview")}</p>
+        <h2 class="clamp3" title={selected.title}>{selected.title}</h2>
+        <p class="mono t2 meta">{previewMeta}</p>
+      </div>
+      {#if selected.status === "recording"}
+        <p class="status rec">{t("rec.recording")}</p>
+        <p class="t2 small">{t("live.panel_hint")}</p>
+      {:else if selected.status === "processing"}
+        <div class="prog"><span class="mono">{stateOf(selected).text}{#if app.jobs[selected.id]?.eta} · {app.jobs[selected.id].eta}{/if}</span>
+          {#if progress(selected) != null}<span class="bar"><i style:width={progress(selected) + "%"}></i></span>{/if}</div>
+        <p class="t2 small">{t("meet.keep_working")}</p>
+      {:else if selected.status === "recorded" || (selected.status === "failed" && selected.audio_file)}
+        {#if selected.status === "failed"}<div class="banner danger" title={selected.error || ""}><Icon name="warn" /><span class="grow">{failureTitle(selected.error)}</span></div>{/if}
+        <p class="t2">{t("meet.raw")}</p>
+        <div class="acts">
+          <TranscribeButton cls="btn primary" text={t("meet.transcribe")} onpick={l => transcribeSaved(selected.id, asrModelFor(l))} />
+          {@render openBtn()}
+        </div>
+      {:else if selected.status === "failed"}
+        <div class="banner danger" title={selected.error || ""}><Icon name="warn" /><span class="grow">{failureTitle(selected.error)}</span></div>
+        <div class="acts">{@render openBtn()}</div>
+      {:else if cur}
+        <Recap source={cur} onref={openAt} onchange={reloadDetail} extra={openBtn} />
+      {/if}
+      {#if selected.status === "recording" || selected.status === "processing" || (selected.status === "ready" && !cur)}
+        <div class="acts">{@render openBtn()}</div>
+      {/if}
+    </aside>
+  {/if}
+</div>
+
+{#snippet openBtn()}
+  <button class="btn openbtn" onclick={() => open(selected.id)} disabled={selected.status === "processing" && !selected.duration}>
+    <Icon name="open" size={16} /> {t("meet.open")}</button>
+{/snippet}
 
 {#if dragging}
   <div class="dropzone"><div><Icon name="upload" size={20} /><h3>{t("src.drop_now")}</h3><p>{t("sources.upload.formats")}</p></div></div>
 {/if}
 
-{#if cap.consentAsk}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="scrim" onclick={e => e.target === e.currentTarget && (cap.consentAsk = false)} onkeydown={e => e.key === "Escape" && (cap.consentAsk = false)}>
-    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="consent-h">
-      <h2 id="consent-h">{t("rec.consent_q")}</h2>
-      <p>{t("rec.consent_body")}</p>
-      <div class="acts">
-        <button class="btn" onclick={() => (cap.consentAsk = false)}>{t("at.cancel")}</button>
-        <!-- svelte-ignore a11y_autofocus -->
-        <button class="btn primary" autofocus onclick={confirmConsent}>{t("rec.consent_yes")}</button>
-      </div>
-    </div>
-  </div>
-{/if}
-
 <style>
-  /* prototype-v5 "Meetings" */
-  .home { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .home { display: flex; height: 100%; min-height: 0; }
+  .list { flex: 1 1 520px; min-width: 0; padding: 24px var(--gutter); display: flex; flex-direction: column; gap: 20px; min-height: 0; }
+  .head { display: flex; flex-direction: column; min-width: 0; }
+  .h1row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .imp-wrap { position: relative; }
+  .imp-pop { top: calc(100% + 6px); width: 340px; max-width: none; max-height: none; padding: var(--s-6); display: grid; gap: var(--s-5); }
+  .rp-title { font: var(--w-semibold) var(--size-item)/var(--lh-item) var(--font); }
+  .tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .tools .search { min-width: 120px; }
+  .tools :global(.sortbtn) { color: var(--text-2); }
 
-  .meetings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 34%); gap: 16px; flex: 1; min-height: 0; }
-  .meetings.solo { grid-template-columns: minmax(0, 1fr); }
-  .card { background: var(--surface); border-radius: var(--r-l); box-shadow: var(--shadow-1); min-width: 0; }
-  .list-card { overflow: hidden; }
-  .list-card, .panel { display: flex; padding: 0; flex-direction: column; min-height: 0; }
-  .notice { margin: 14px 16px 0; }
-  .list-tools { display: flex; align-items: center; gap: 10px; padding: 14px 16px; flex: none; }
-  .msearch { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-radius: 22px; background: var(--surface-2);
-    color: var(--text-2); min-width: 0; }
-  .msearch.sm { height: 36px; border-radius: 18px; }
-  .msearch input { flex: 1; min-width: 0; border: 0; background: none; outline: none; color: var(--text); font: inherit; box-shadow: none; }
-  .msearch:focus-within { box-shadow: 0 0 0 2px var(--primary); }
-  .mseg { display: inline-flex; background: var(--surface-2); border-radius: 20px; padding: 3px; gap: 2px; flex: none; }
-  .mseg button { height: 32px; padding: 0 14px; border: 0; border-radius: 17px; background: none; font: 500 13px/1 var(--font); color: var(--text-2); cursor: pointer; }
-  .mseg button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
-  .rows { padding-bottom: 8px; }
-  .mrow { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 16px; border-radius: 16px;
-    margin: 0 8px; cursor: pointer; transition: background .12s; outline: none; }
-  .mrow:hover { background: var(--surface-2); }
-  .mrow.on { background: var(--secondary-c); }
-  .mrow:focus-visible { box-shadow: inset 0 0 0 2px var(--primary); }
-  .ic { width: 44px; height: 44px; border-radius: 14px; background: var(--surface-2); display: grid; place-items: center; color: var(--text-2); }
-  .mrow.on .ic { background: var(--surface); }
-  .mrow h3 { font-size: 15px; font-weight: 600; line-height: 20px; }
-  .meta { color: var(--text-3); font-size: 13px; margin-top: 2px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
-  .who { max-width: 40ch; }
-  .right { text-align: right; color: var(--text-3); font-size: 13px; display: grid; gap: 4px; justify-items: end; }
-  .tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500;
-    background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
-  .tag.ok { background: var(--ok-c); color: var(--ok); } .tag.warn { background: var(--warn-c); color: var(--warn); }
-  .tag.danger { background: var(--danger-c); color: var(--danger); }
-  .tag.rec { background: var(--danger-c); color: var(--rec); gap: 6px; }
-  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rec); flex: none; animation: live-pulse 1.6s ease-in-out infinite; }
-  @keyframes live-pulse { 50% { opacity: .35; } }
+  .table { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .rows { min-height: 0; }
+  /* the title gets at least half the row; the state is a 16 px dot */
+  .tr { display: grid; grid-template-columns: minmax(50%, 1fr) 112px 64px 16px 32px; gap: 16px; align-items: center; padding: 0 8px 0 16px;
+    min-height: 60px; border-bottom: 1px solid var(--outline-2); cursor: default; transition: background var(--d-base); outline: none; }
+  .rows .tr:last-child { border-bottom: 0; }
+  .th { min-height: 40px; background: var(--head-row); cursor: default; }
+  .rows .tr:hover { background: var(--hover); }
+  .rows .tr.on { background: var(--surface-3); box-shadow: inset 2px 0 0 var(--text); }
+  .tline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .kind { color: var(--text-3); display: flex; flex: none; }
+  .rows .tr:focus-visible { box-shadow: inset 0 0 0 2px var(--text); }
+  .ttl { display: flex; flex-direction: column; min-width: 0; gap: 2px; padding: 8px 0; }
+  .ttl b { font-weight: 500; font-size: 15px; }
+  .sub { color: var(--text-2); font-size: 13px; }
+  .s-len { display: none; }
+  .rn { height: 32px; padding: 0 8px; border-color: var(--field-focus); background: var(--bg); }
+  .rn input { font-weight: 500; }
+  .rows .c-date, .rows .c-len { font-size: 13px; }
+  .th > * { line-height: 14px; }
+  .dot-only { justify-self: center; gap: 0; }
+  .status.run::before { background: var(--text-2); animation: blink 1.4s ease-in-out infinite; }
+  .st-run { color: var(--text); } .st-warn { color: var(--warn); } .st-danger { color: var(--danger); } .st-rec { color: var(--rec); }
+  .prog { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .prog .mono { font-size: 12px; }
+  .more { display: flex; }
+  .more :global(.morebtn) { opacity: 0; color: var(--text-2); }
+  .tr:hover .more :global(.morebtn), .tr.on .more :global(.morebtn), .more :global(.morebtn[aria-expanded="true"]),
+  .more :global(.morebtn:focus-visible) { opacity: 1; }
+  .more :global(.menu) { top: calc(100% + 4px); min-width: 230px; }
+  .more :global(.menu-item .t3) { margin-left: auto; font-family: var(--mono); }
 
-  .panel-head { padding: 18px 20px 8px; flex: none; }
-  .panel-head h2 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -.01em; outline: none; border-radius: 6px; cursor: text; word-break: break-word; }
-  .panel-head h2:focus { box-shadow: 0 0 0 2px var(--primary); padding: 0 4px; }
-  .panel-head .meta { margin-top: 4px; gap: 10px; }
-  .mtabs { display: flex; gap: 2px; border-bottom: 1px solid var(--outline-2); padding: 0 8px; flex: none; overflow-x: auto; }
-  .mtabs button { height: 44px; padding: 0 14px; border: 0; background: none; font: 500 14px/1 var(--font); color: var(--text-2); position: relative; cursor: pointer; white-space: nowrap; }
-  .mtabs button.on { color: var(--primary); }
-  .mtabs button.on::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
-  .panel-body { flex: 1; min-height: 0; padding: 16px 20px; }
-  .panel-foot { display: flex; gap: 8px; padding: 12px 20px 16px; flex-wrap: wrap; align-items: center; flex: none; }
-  .panel-foot .up :global(.menu) { top: auto; bottom: calc(100% + 6px); }
-  .panel .empty { padding: 40px 12px; }
-  .empty .acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-  .small { font-size: 12px; }
-  .hint { color: var(--text-3); font-size: 12px; margin-top: 14px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-  .link { border: 0; background: none; padding: 0; font: inherit; color: var(--primary); cursor: pointer; }
-  .link:hover { text-decoration: underline; }
-  .notes-view { line-height: 22px; }
-  .find-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-  .line { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; padding: 8px 0; line-height: 22px; }
-  .line.rough .tx { color: var(--text-2); }
-  .rough-note { margin: 0 0 4px; color: var(--text-3); font-size: 13px; font-style: italic; }
-  .lt { color: var(--text-3); font-family: var(--mono); font-size: 12px; padding-top: 1px; }
-  .spk { font-weight: 600; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
-  .spk::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-  .q { background: var(--mark); border-radius: 3px; padding: 0 2px; }
-  .hit { background: var(--primary-c); color: var(--on-primary-c); border-radius: 3px; }
+  .first { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 56px 24px; margin: 8px 0 auto; }
+  .first h2 { font: 600 22px/28px var(--font); letter-spacing: -.01em; }
+  .first p { color: var(--text-2); max-width: 52ch; }
+  .first .acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+  .first .drop { font-size: 13px; color: var(--text-3); margin-top: 4px; }
+  .dotr { width: 10px; height: 10px; border-radius: 50%; background: var(--on-rec); flex: none; }
+  .k { font-size: 12px; opacity: .7; margin-left: 6px; }
 
-  .btn.outlined { background: transparent; box-shadow: inset 0 0 0 1px var(--outline); }
-  .btn.outlined:hover:not(:disabled) { background: var(--surface-2); }
-  .btn.rec { background: var(--rec); color: #fff; box-shadow: none; }
-  .btn.rec:hover:not(:disabled) { background: color-mix(in srgb, var(--rec), #000 8%); }
-  .btn.rec.rmain { border-radius: 24px 0 0 24px; }
-  .btn.rec.chev { border-radius: 0 24px 24px 0; margin-left: 1px; padding: 0 12px; }
-  .btn.tonal { background: var(--primary-c); color: var(--on-primary-c); box-shadow: none; }
-  .recdot { width: 10px; height: 10px; border-radius: 50%; background: #fff; flex: none; }
-  .rec-pop .recdot { background: var(--rec); }
-  .recdot.sq { border-radius: 2px; width: 9px; height: 9px; }
-  .rec-wrap, .imp-wrap { position: relative; display: inline-flex; }
-  .btn.outlined.imain { border-radius: 24px 0 0 24px; }
-  .btn.outlined.ichev { border-radius: 0 24px 24px 0; margin-left: -1px; padding: 0 12px; }
-  .imp-pop .hint { margin: 0; }
-  .rec-pop { top: calc(100% + 6px); width: min(360px, calc(100vw - 32px)); max-width: none; max-height: none; padding: var(--s-6);
-    display: grid; gap: var(--s-5); grid-template-columns: minmax(0, 1fr); text-align: left; justify-items: stretch; color: var(--text); font-weight: var(--w-regular); }
-  .rec-pop:focus { outline: none; }
-  .rp-title { font: var(--w-semibold) var(--size-body)/var(--lh-body) var(--font); margin: 0; color: var(--text); }
-  .rp-line { display: flex; align-items: center; gap: var(--s-4); min-height: var(--h-ctl-sm); font-size: var(--size-foot); color: var(--text); }
-  .rp-line :global(svg) { color: var(--text-3); flex: none; }
-  .rp-line .grow { min-width: 0; }
-  .rp-line + .rp-note { margin-top: calc(-1 * var(--s-3)); }
-  .linkish { border: 0; background: none; padding: 0; color: var(--primary); font: inherit; cursor: pointer; white-space: nowrap;
-    display: inline-flex; align-items: center; gap: var(--s-2); }
-  .linkish:hover:not(:disabled) { text-decoration: underline; }
-  .linkish:focus-visible { box-shadow: var(--ring); border-radius: var(--r-s); }
-  .linkish:disabled { color: var(--text-3); cursor: default; }
-  .rp-switch { display: flex; align-items: center; gap: var(--s-6); justify-content: space-between; cursor: pointer;
-    padding-top: var(--s-4); border-top: 1px solid var(--outline-2); }
-  .rp-switch b { font-weight: var(--w-medium); display: block; }
-  .rp-switch .hint { display: block; }
-  .rp-start { width: 100%; justify-content: center; }
+  .pv { flex: 0 1 400px; min-width: 300px; padding: 24px; border-left: 1px solid var(--outline-2); display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+  .pv h2 { font: 600 18px/1.35 var(--font); margin-top: 8px; word-break: break-word; }
+  .pv .meta { margin-top: 8px; font-size: 12px; }
+  .pv .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pv .small { font-size: 13px; }
+  .clamp3 { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
-  .dropzone { position: fixed; inset: 0; z-index: 140; background: color-mix(in srgb, var(--primary) 14%, var(--scrim)); display: grid; place-items: center;
+  .dropzone { position: fixed; inset: 0; z-index: 140; background: var(--scrim); display: grid; place-items: center;
     pointer-events: none; animation: fade var(--d-fast) var(--ease-out); }
-  .dropzone div { background: var(--surface); border-radius: var(--r-xl); box-shadow: var(--shadow-3); padding: var(--s-9) var(--s-10); text-align: center;
-    display: grid; justify-items: center; gap: var(--s-3); max-width: 480px; color: var(--primary); }
-  .dropzone h3 { font: var(--w-semibold) var(--size-title-2)/var(--lh-title-2) var(--font); color: var(--text); }
+  .dropzone div { background: var(--surface-2); border: 1px dashed var(--field-focus); border-radius: var(--r-xl); padding: var(--s-9) var(--s-10);
+    text-align: center; display: grid; justify-items: center; gap: var(--s-3); max-width: 480px; }
+  .dropzone h3 { font: var(--w-semibold) var(--size-title-2)/var(--lh-title-2) var(--font); }
   .dropzone p { color: var(--text-3); font-size: var(--size-foot); }
 
-  /* Below 900 px the panel goes; a double-click (or Enter) opens the meeting. */
-  @container ws (max-width: 900px) {
-    .meetings { grid-template-columns: minmax(0, 1fr); }
-    .panel { display: none; }
-  }
-  @media (max-width: 760px) {
-    .list-tools { flex-wrap: wrap; }
-    .btn.outlined { display: none; }
-  }
+  /* What hides first as the window narrows (the design's breakpoints, window widths) */
+  @media (max-width: 1280px) { .tr { grid-template-columns: minmax(50%, 1fr) 112px 16px 32px; } .c-len { display: none; } .s-len { display: inline; }
+    .pv { flex-basis: 300px; min-width: 280px; padding: 20px; } }
+  @media (max-width: 1180px) { .pv { display: none; } }
+  @media (max-width: 860px) { .tr { grid-template-columns: minmax(0, 1fr) 16px 32px; } .c-date { display: none; } }
+  @media (max-width: 760px) { .list { padding: 16px; } }
 </style>

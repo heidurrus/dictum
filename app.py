@@ -1,4 +1,5 @@
 import datetime
+import difflib
 import io
 import json
 import os
@@ -34,7 +35,7 @@ from core.jobs import JobCancelled, JobStore, SerialQueue
 from core.paths import make_job_log, models_dir, recordings_dir, use_app_model_cache
 from core.macos_permissions import microphone_access
 from core.realtime import realtime
-from core.recorder import (SAMPLE_RATE as REC_SAMPLE_RATE, DualChannelRecorder, mix_wavs, wav_peak)
+from core.recorder import (SAMPLE_RATE as REC_SAMPLE_RATE, DualChannelRecorder, mix_wavs, wav_level, wav_peak)
 from core.security import install_local_only_guard
 from core.setup_plan import StateFile
 from core.store import Store, StoreError
@@ -77,14 +78,14 @@ library.reset_stale_processing()      # jobs do not survive a restart; let those
 library.recover_interrupted_recordings()   # a recording cut off by a quit or crash: its WAVs stay, offer Расшифровать
 
 
-def _usage_sink(kind, tokens_in, tokens_out, seconds, project_id):
+def _usage_sink(kind, tokens_in, tokens_out, seconds, project_id, bytes_out=None):
     """Settings → stats (5.0 C9): every model call, embedding batch and transcription, against the current project."""
     if project_id is None:
         try:
             project_id = library.current_project()["id"]
         except Exception:
             project_id = None
-    library.add_usage(kind, tokens_in, tokens_out, seconds, project_id)
+    library.add_usage(kind, tokens_in, tokens_out, seconds, project_id, bytes_out=bytes_out)
 
 
 usage_mod.set_sink(_usage_sink)
@@ -273,19 +274,63 @@ def _channel_segments(job_id, path, model_name, diarize, device, label):
             for s in segments if s["text"].strip()]
 
 
+ECHO_SLACK = 1.0          # seconds: the two channels' line times differ a little
+ECHO_RATIO = 0.8
+
+
+def _words(text):
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+
+
+def _covered(a, b):
+    """Every word of line a is in line b: the same text, or a (three words or more) inside a longer b."""
+    a, b = _words(a["text"]), _words(b["text"])
+    if not a or not b:
+        return False
+    return difflib.SequenceMatcher(None, a, b).ratio() > ECHO_RATIO or (len(a.split()) >= 3 and a in b)
+
+
+def _overlap(a, b):
+    if a["start"] is None or b["start"] is None:
+        return False
+    return a["start"] <= (b["end"] or b["start"]) + ECHO_SLACK and b["start"] <= (a["end"] or a["start"]) + ECHO_SLACK
+
+
+def drop_echo(mine, theirs, level):
+    """Both channels without the copies of one speech: the other side coming out of the speakers into the microphone,
+    or the user's own voice coming back in the call's audio. Of two lines said at the same time with the same words, the
+    one in the channel where it is quieter goes, when the louder one has all its words. level(line, mic) -> dBFS."""
+    gone = set()
+    for m in mine:
+        for o in theirs:
+            if id(o) in gone or not _overlap(m, o):
+                continue
+            mic_louder = level(m, True) >= level(o, False)
+            quiet, loud = (o, m) if mic_louder else (m, o)
+            if _covered(quiet, loud):
+                gone.add(id(quiet))
+                if quiet is m:
+                    break
+    return [s for s in mine if id(s) not in gone], [s for s in theirs if id(s) not in gone]
+
+
 def _transcribe_channels(job_id, mic_path, sys_path, model_name, diarize, device):
     """Transcribe each recorded channel on its own and merge them in time order.
 
     Mic segments are the user; system-audio segments are diarized when asked (the
-    remote participants), otherwise labelled OTHER. A silent channel is skipped.
+    remote participants), otherwise labelled OTHER. A silent channel is skipped. A line both channels heard
+    stays once, in the channel it is louder in (drop_echo).
     """
-    segments = []
+    mine, theirs = [], []
     if mic_path and os.path.exists(mic_path) and wav_peak(mic_path) > 0:
         set_progress(job_id, 1, "Transcribing your microphone…")
-        segments += _channel_segments(job_id, mic_path, model_name, False, device, BA_LABEL)
+        mine = _channel_segments(job_id, mic_path, model_name, False, device, BA_LABEL)
     if sys_path and os.path.exists(sys_path) and wav_peak(sys_path) > 0:
         set_progress(job_id, 50, "Transcribing the other side of the call…")
-        segments += _channel_segments(job_id, sys_path, model_name, diarize, device, OTHER_LABEL)
+        theirs = _channel_segments(job_id, sys_path, model_name, diarize, device, OTHER_LABEL)
+    if mine and theirs:
+        mine, theirs = drop_echo(mine, theirs, lambda s, mic: wav_level(mic_path if mic else sys_path, s["start"], s["end"] or s["start"]))
+    segments = mine + theirs
     segments.sort(key=lambda s: (s["start"] is None, s["start"] or 0.0))
     return {"text": _as_text(segments), "segments": segments, "diarized": True, "channels": True}
 
@@ -600,6 +645,18 @@ def desktop_record_pause():
 @app.route("/desktop-record/resume", methods=["POST"])
 def desktop_record_resume():
     return _pause_or_resume("resume")
+
+
+@app.route("/desktop-record/keep", methods=["POST"])
+def desktop_record_keep():
+    """"Не останавливать" (6.1): this recording no longer stops on silence. The setting stays as it is for the next one."""
+    with _recorder_lock:
+        if _recorder is None or not _recorder.recording:
+            return jsonify({"error": "Nothing is being recorded."}), 409
+        watch, _session["silence"] = _session.get("silence"), None
+    if watch is not None:
+        watch.stop()
+    return jsonify({"ok": True})
 
 
 def _finish_recording(opts, title=None, expect_source=None):
@@ -1029,6 +1086,15 @@ def api_stats():
         return jsonify({"error": f"period must be one of {sorted(STATS_PERIODS)}"}), 400
     span = STATS_PERIODS[period]
     return jsonify({"period": period, **library.usage_stats(time.time() - span if span else None)})
+
+
+@app.route("/api/today")
+def api_today():
+    """The side bar (6.1): what Dictum sent to the cloud today, how often AI apps read it over MCP, open whispers."""
+    start = datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp()
+    st = library.usage_stats(start)
+    return jsonify({"bytes_cloud": st["bytes_cloud"], "cloud_calls": st["cloud_calls"],
+                    "mcp_calls": mcp_connect.calls_today(), "whispers_open": library.open_whispers()})
 
 
 def _old_model_files():
@@ -1647,7 +1713,8 @@ def api_source(source_id):
                     # legacy: the summary of the current style, else the newest of any style
                     "summary": summaries.get(current) or library.latest_summary(source_id),
                     "audio_url": f"/api/sources/{source_id}/audio" if source.get("audio_file") else None,
-                    "audio_files": _audio_files(source)})
+                    "audio_files": _audio_files(source),
+                    "folder": library.source_dir(source)})               # "Показать папку" when its audio is gone
 
 
 @app.route("/api/sources/<source_id>/live")

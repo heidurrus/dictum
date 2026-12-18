@@ -54,7 +54,7 @@ def test_windows_strings_exist_in_both_languages():
                 "live.after_stop", "live.catching_up"):
         assert f'"{key}":' in ru and f'"{key}":' in en, key
     # shown on every platform, so the key comes in as a variable (comboLabel) instead of a hard-coded ⌘ glyph
-    for key in ("shell.record_tip", "set.theme_hint", "nt.b", "nt.i"):
+    for key in ("shell.record_tip", "nt.b", "nt.i"):
         for d in (ru, en):
             value = _value(d, key)
             assert "{key}" in value and "⌘" not in value, key

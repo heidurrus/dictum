@@ -50,7 +50,6 @@ export const app = $state({
   health: null,
   options: readPref("asrOptions", { device: "cpu", diarize: false }),
   toasts: [],               // at most 2; they belong to the screen that raised them
-  theme: readPref("theme", "auto"),
   // source id → { jobId, progress, message } for work started in this session
   jobs: {},
   asrMulti: false,          // Multilingual v2 is installed: meetings have a language to choose
@@ -77,19 +76,6 @@ window.addEventListener("hashchange", e => {
 
 export function jobsTick() { app.jobsTick++; }
 
-export function setTheme(theme) {
-  app.theme = theme;
-  writePref("theme", theme);
-  applyTheme();
-}
-export function applyTheme() {
-  if (app.theme === "auto") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = app.theme;
-}
-export function isDark() {
-  if (app.theme !== "auto") return app.theme === "dark";
-  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
 
 export function inspectorOn(screen) { return app.inspector[screen] !== false; }
 export function toggleInspector(screen) {

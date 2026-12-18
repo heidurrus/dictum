@@ -30,7 +30,7 @@ DEFAULTS = {
     "recap_style": "brief",            # the recap style a meeting opens with until one is chosen there (5.0 C9)
     "notes_style": "standard",         # "standard" | "concise": how much a recap says (5.0 C9)
     "hotkeys": {                       # action → key combo, read by the UI's one key handler
-        "record": "cmd+r", "palette": "cmd+k", "theme": "cmd+shift+l", "whisper": "alt+space",
+        "record": "cmd+r", "palette": "cmd+k", "whisper": "alt+space",
         **{f"nav{i}": f"cmd+{i}" for i in range(1, 4)},
     },
 }

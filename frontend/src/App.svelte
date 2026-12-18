@@ -1,6 +1,6 @@
 <script>
   import { keyOf } from "./lib/keys.js";
-  import Rail, { RAIL_PATHS } from "./components/Rail.svelte";
+  import Sidebar, { NAV_PATHS } from "./components/Sidebar.svelte";
   import TopBar from "./components/TopBar.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import RecordingHud from "./components/RecordingHud.svelte";
@@ -8,7 +8,6 @@
   import Meetings from "./screens/Meetings.svelte";
   import Meeting from "./screens/Meeting.svelte";
   import Settings from "./screens/Settings.svelte";
-  import Skills from "./screens/Skills.svelte";
   import Whisper from "./screens/Whisper.svelte";
   import Onboarding from "./screens/Onboarding.svelte";
   import Tutorial from "./components/Tutorial.svelte";
@@ -18,17 +17,16 @@
   import { cap, recordFromShell, stopRecording } from "./lib/capture.svelte.js";
   import { toggleWhisper } from "./lib/whisper.svelte.js";
   import { progressText } from "./lib/progress.js";
-  import { app, t, go, loadProjects, loadSources, setLang, applyTheme, setTheme, isDark, undoLast, toggleInspector, jobsTick, noteAsrModels } from "./lib/state.svelte.js";
+  import { app, t, go, loadProjects, loadSources, setLang, undoLast, toggleInspector, jobsTick, noteAsrModels } from "./lib/state.svelte.js";
 
   let ready = $state(false);
   let error = $state("");
 
-  applyTheme();
   setProgressTranslator(progressText);
   setLangSource(() => app.lang);
   setJobStartedHook(jobsTick);
   // Screens rebuilt on panes; the others still scroll as one page inside the main area.
-  const INSPECTOR = { transcript: "source", skills: "skills" };
+  const INSPECTOR = { transcript: "source" };
   // The first run (5.0 C8) replaces the shell until it is done; #/onboarding opens it again from Help.
   const onboarding = $derived(ready && (!onb.done || app.route.name === "onboarding"));
   function onKey(e) {
@@ -54,14 +52,13 @@
       e.preventDefault();
       recordFromShell();
     } else if (action === "palette") { e.preventDefault(); app.palette = !app.palette; }
-    else if (action === "theme") { e.preventDefault(); setTheme(isDark() ? "light" : "dark"); }
     else if (action === "whisper") {      // go to Шепнуть and start listening; pressed again while listening, stop
       e.preventDefault();
       go("/whisper");
       toggleWhisper();
     }
     else if (/^nav\d$/.test(action)) {
-      const path = RAIL_PATHS[Number(action.slice(3)) - 1];
+      const path = NAV_PATHS[Number(action.slice(3)) - 1];
       if (path) { e.preventDefault(); app.palette = false; go(path); }
     }
   }
@@ -105,6 +102,9 @@
 </script>
 
 <svelte:window onkeydown={onKey} />
+<!-- a web link opens in the system browser: the desktop window is the app, not a browser -->
+<svelte:document onclick={e => { const a = e.target.closest?.("a[href^='http']");
+  if (a && window.pywebview?.api?.open_url) { e.preventDefault(); window.pywebview.api.open_url(a.href); } }} />
 
 {#if error}
   <div class="boot-error note danger">{t("err.generic", { error })}</div>
@@ -113,17 +113,15 @@
   <Toast />
 {:else if ready}
   <div class="shell">
-    <Rail />
+    <Sidebar />
     <main class="main">
       <TopBar />
       <div class="page">
         {#if app.route.name === "meetings"}
           <Meetings />
-        {:else if app.route.name === "skills"}
-          <Skills />
         {:else if app.route.name === "transcript"}
           {#key app.route.id}<Meeting id={app.route.id} autoSummarize={app.route.summarize} focusSeg={app.route.seg} focusNotes={app.route.notes} />{/key}
-        {:else if app.route.name === "settings"}
+        {:else if app.route.name === "settings" || app.route.name === "skills"}
           <Settings />
         {:else if app.route.name === "whisper"}
           <Whisper />

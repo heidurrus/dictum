@@ -1,9 +1,9 @@
-// The hotkeys map (settings "hotkeys": action → "cmd+shift+l"). "cmd" is ⌘ on a Mac and Ctrl elsewhere.
+// The hotkeys map (settings "hotkeys": action → "cmd+shift+d"). "cmd" is ⌘ on a Mac and Ctrl elsewhere.
 import { keyOf } from "./keys.js";
 
 // The same map as core/settings.py DEFAULTS, used until /settings has loaded (or if it fails).
 export const DEFAULT_HOTKEYS = {
-  record: "cmd+r", palette: "cmd+k", theme: "cmd+shift+l", whisper: "alt+space",
+  record: "cmd+r", palette: "cmd+k", whisper: "alt+space",
   nav1: "cmd+1", nav2: "cmd+2", nav3: "cmd+3",
 };
 
@@ -32,6 +32,14 @@ export function actionFor(e, map) {
 }
 
 // "cmd+shift+l" → "⌘⇧L" on a Mac, "Ctrl+Shift+L" elsewhere: for tooltips and the palette.
+// The same keys one by one, for key caps: ["⌥", "Space"] on a Mac, ["Alt", "Space"] elsewhere.
+export function comboParts(combo) {
+  const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+  const c = parse(combo);
+  const key = c.key === " " ? "Space" : c.key.length === 1 ? c.key.toUpperCase() : c.key;
+  return mac ? [c.alt && "⌥", c.cmd && "⌘", c.shift && "⇧", key].filter(Boolean) : [c.cmd && "Ctrl", c.alt && "Alt", c.shift && "Shift", key].filter(Boolean);
+}
+
 export function comboLabel(combo) {
   const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
   const c = parse(combo);

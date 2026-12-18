@@ -75,7 +75,7 @@ CREATE INDEX IF NOT EXISTS whispers_by_time ON whispers(created_at);
 -- Settings → stats (5.0 C9): one row per model call, embedding batch or transcription; never exported with a project.
 CREATE TABLE IF NOT EXISTS usage (
   id INTEGER PRIMARY KEY, at REAL NOT NULL, kind TEXT NOT NULL,
-  tokens_in INTEGER, tokens_out INTEGER, seconds REAL, project_id TEXT);
+  tokens_in INTEGER, tokens_out INTEGER, seconds REAL, project_id TEXT, bytes_out INTEGER);
 CREATE INDEX IF NOT EXISTS usage_by_time ON usage(at);
 """
 
@@ -125,7 +125,9 @@ class Store:
                             # v8: corrected lines keep their first wording; v9 (5.0 C4.1): lines from the live pass
                             # while recording, replaced when the full pass lands.
                             ("segments", ("original_text TEXT", "provisional INTEGER NOT NULL DEFAULT 0")),
-                            ("summaries", ("style TEXT NOT NULL DEFAULT 'brief'", "through_idx INTEGER"))):
+                            ("summaries", ("style TEXT NOT NULL DEFAULT 'brief'", "through_idx INTEGER")),
+                            # 6.1: what a cloud call sent, for the side bar's "sent today" counter.
+                            ("usage", ("bytes_out INTEGER",))):
             have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
             for col in cols:
                 if col.split()[0] not in have:
@@ -994,28 +996,29 @@ class Store:
     # ── files ────────────────────────────────────────────────────────────────
 
     # ── usage and storage (5.0 C9) ───────────────────────────────────────────
-    def add_usage(self, kind, tokens_in=None, tokens_out=None, seconds=None, project_id=None, at=None):
+    def add_usage(self, kind, tokens_in=None, tokens_out=None, seconds=None, project_id=None, at=None, bytes_out=None):
         if kind not in USAGE_KINDS:
             raise StoreError(f"unknown usage kind {kind}")
         with self._write() as c:
-            c.execute("INSERT INTO usage (at, kind, tokens_in, tokens_out, seconds, project_id) VALUES (?,?,?,?,?,?)",
-                      (self._clock() if at is None else at, kind, tokens_in, tokens_out, seconds, project_id))
+            c.execute("INSERT INTO usage (at, kind, tokens_in, tokens_out, seconds, project_id, bytes_out) VALUES (?,?,?,?,?,?,?)",
+                      (self._clock() if at is None else at, kind, tokens_in, tokens_out, seconds, project_id, bytes_out))
 
     def usage_stats(self, since=None):
-        """Totals since a time (None: everything) → {tokens_local, tokens_cloud, cloud_calls, meetings,
+        """Totals since a time (None: everything) → {tokens_local, tokens_cloud, cloud_calls, bytes_cloud, meetings,
         seconds_transcribed}. Unknown token counts (null) count as 0."""
         since = since or 0
         with self._conn() as c:
             rows = {r["kind"]: r for r in c.execute(
                 "SELECT kind, COUNT(*) AS n, SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)) AS tokens, "
-                "SUM(COALESCE(tokens_in, 0)) AS tin, SUM(COALESCE(seconds, 0)) AS secs FROM usage WHERE at >= ? "
+                "SUM(COALESCE(tokens_in, 0)) AS tin, SUM(COALESCE(seconds, 0)) AS secs, "
+                "SUM(COALESCE(bytes_out, 0)) AS sent FROM usage WHERE at >= ? "
                 "GROUP BY kind", (since,))}
             meetings = c.execute(
                 f"SELECT COUNT(*) FROM sources WHERE deleted_at IS NULL AND created_at >= ? AND kind IN "
                 f"({','.join('?' * len(MEETING_SOURCE_KINDS))})", (since, *MEETING_SOURCE_KINDS)).fetchone()[0]
         get = lambda kind, col: (rows[kind][col] or 0) if kind in rows else 0  # noqa: E731
         return {"tokens_local": int(get("llm_local", "tokens")), "tokens_cloud": int(get("llm_cloud", "tokens")),
-                "cloud_calls": int(get("llm_cloud", "n")), "meetings": int(meetings),
+                "cloud_calls": int(get("llm_cloud", "n")), "bytes_cloud": int(get("llm_cloud", "sent")), "meetings": int(meetings),
                 "seconds_transcribed": round(float(get("asr", "secs")), 1)}
 
     def storage_counts(self):

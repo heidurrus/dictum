@@ -369,7 +369,6 @@
   .link { border: 0; background: none; padding: 0; color: var(--primary); text-decoration: underline; cursor: pointer; font: inherit; }
   .onb-bot { display: flex; align-items: center; gap: 10px; padding: 18px 28px 24px; max-width: 936px; margin: 0 auto; width: 100%; }
   .onb-bot .right { margin-left: auto; display: flex; gap: 8px; }
-  .btn.lg { border-radius: 24px; padding: 0 24px; }
   .btn.tonal { background: var(--primary-c); color: var(--on-primary-c); box-shadow: none; }
   .back { color: var(--primary); }
   .panels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 28px 0 8px; }
@@ -411,8 +410,8 @@
   .disc-empty { padding: 18px; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
   .fico { width: 40px; height: 28px; border-radius: 8px; background: var(--surface-3); color: var(--text-2); font: 600 10px/28px var(--font); text-align: center;
     flex: none; letter-spacing: .02em; }
-  .fico[data-ext="docx"], .fico[data-ext="rtf"] { background: #DCE7FB; color: #1B4FB4; }
-  .fico[data-ext="pdf"] { background: #FBDDDB; color: #B3261E; }
+  .fico[data-ext="docx"], .fico[data-ext="rtf"] { background: #15203A; color: #A8C7FA; }
+  .fico[data-ext="pdf"] { background: var(--danger-c); color: var(--danger); }
   .fico[data-ext="md"], .fico[data-ext="txt"] { background: var(--secondary-c); color: var(--on-secondary-c); }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .row.folder { margin-top: 10px; }

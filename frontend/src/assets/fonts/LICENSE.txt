@@ -1,3 +1,9 @@
+Fonts in this folder, all under the SIL Open Font License, Version 1.1 (the text below):
+  InterVariable*.woff2            Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+  jetbrains-mono-*-wght-normal.woff2  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+  doto-latin-wght-normal.woff2     Copyright 2024 The Doto Project Authors (https://github.com/oliverlalan/Doto)
+The JetBrains Mono and Doto files are the Fontsource subsets (latin, latin-ext, cyrillic; Doto has latin only).
+
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

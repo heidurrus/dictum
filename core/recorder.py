@@ -113,6 +113,16 @@ def wav_peak(path, block_frames=SAMPLE_RATE * 10):
             peak = max(peak, int(np.abs(block.astype(np.int32)).max()))
 
 
+def wav_level(path, start, end):
+    """Loudness (dBFS) of a stretch of a mono 16-bit WAV; -120 for an empty one."""
+    with wave.open(path, "rb") as r:
+        rate = r.getframerate()
+        first = min(int(start * rate), r.getnframes())
+        r.setpos(first)
+        block = np.frombuffer(r.readframes(max(0, int(end * rate) - first)), dtype="<i2").astype(np.float64)
+    return float(10 * np.log10((block ** 2).mean() / 32768 ** 2 + 1e-12)) if len(block) else -120.0
+
+
 def mix_wavs(paths, out_path, block_frames=SAMPLE_RATE * 10):
     """Sum mono 16-bit WAVs into one (clipped), block by block to keep memory flat.
 

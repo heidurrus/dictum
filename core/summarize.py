@@ -26,7 +26,7 @@ def generate_with_claude(system, user, model, api_key, on_delta, client=None):
             for text in stream.text_stream:
                 on_delta(text)
             message = stream.get_final_message()
-    usage.record("llm_cloud", *usage.claude_tokens(message))
+    usage.record("llm_cloud", *usage.claude_tokens(message), bytes_out=usage.request_bytes(params))
 
     if message.stop_reason == "refusal":
         raise SummaryError("Claude declined to write a recap of this transcript.")
