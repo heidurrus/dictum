@@ -624,7 +624,7 @@ Acceptance: e2e `atoms.mjs`, `bulk.mjs`, `document.mjs`, `backlog.mjs`, `export.
 
 - Windows parity: the rail, pages and whisper (document-level hotkey) build and run on Windows;
   live transcription on CPU falls back to post-stop transcription automatically (C4.1's rule);
-  the installer carries a `.ico` made from `docs/design/icon/dictum-1024.png`.
+  the installer carries a `.ico` of the app icon (`packaging/windows/Dictum.ico`, sources in `docs/design/icon/`).
 - `README.md` rewritten for Dictum (what it does, install, keyboard, development, the new routes),
   `CHANGELOG.md` 5.0.0 entry consolidating the alphas, `VERSION` 5.0.0, screenshots in
   `docs/design/5.0/` captured through the e2e harness at 1440 light and dark.

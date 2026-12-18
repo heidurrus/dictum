@@ -44,7 +44,7 @@ UsePreviousGroup=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-; The icon made from docs/design/icon/dictum-1024.png (packaging/windows/Dictum.ico, 16 to 256 px). The
+; The round icon of docs/design/icon/ (packaging/windows/Dictum.ico, 16 to 256 px). The
 ; launcher is the bundled pythonw.exe, which carries Python's own icon, so every shortcut points at the .ico
 ; that packaging/build.py stages next to python\ and app\.
 SetupIconFile=..\packaging\windows\Dictum.ico

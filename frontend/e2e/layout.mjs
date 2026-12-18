@@ -48,7 +48,7 @@ for (const lang of ["ru", "en"]) for (const width of [1200, 1600]) {
     const side = document.querySelector(".side");
     return {
       text: [".brand", ".proj", "#t-rec", ".nav-item", ".nav-item.settings"].map(s => textLeft(side.querySelector(s))),
-      icons: [".brand svg", ".proj .slot svg", "#t-rec .dotr", ".nav-item svg", ".nav-item.settings svg"].map(s => centre(side.querySelector(s))),
+      icons: [".brand .app-mark", ".proj .slot svg", "#t-rec .dotr", ".nav-item svg", ".nav-item.settings svg"].map(s => centre(side.querySelector(s))),
       today: textLeft(side.querySelector(".screen")),
       recFits: (r => r.scrollWidth <= r.clientWidth + 1)(document.querySelector("#t-rec")),
     };
