@@ -278,3 +278,14 @@ def test_audio_devices_route_refreshes_when_idle(client, app_module, monkeypatch
     monkeypatch.setattr(app_module, "_recorder", None)
     body = client.get("/audio-devices").get_json()
     assert calls == ["refresh"] and body == [{"index": 0, "name": "MacBook Pro Microphone"}]
+
+
+def test_installing_speaker_separation_keeps_the_torch_already_in_use(app_module, monkeypatch):
+    import importlib.util
+    from core import setup_plan
+    asked = []
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None)
+    monkeypatch.setattr(setup_plan, "dist_version", {"torch": "2.10.0", "torchaudio": "2.10.0"}.get)
+    monkeypatch.setattr(setup_plan.PipInstaller, "install", lambda self, args, log: asked.append(args))
+    app_module._install_diarization(lambda *_: None)
+    assert asked == [[setup_plan.DIARIZATION_SPEC, "torch==2.10.0", "torchaudio==2.10.0"]]

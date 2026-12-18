@@ -121,6 +121,26 @@ def test_a_local_only_project_is_nowhere(mcp, library):
     assert "1 project(s) are marked" in mcp.call("list_projects")["note"]
 
 
+def test_a_meeting_whose_transcription_failed_gives_its_live_transcript(library):
+    root, lib, ids = library
+    sid = lib.create_source(lib.create_project("Звонки")["id"], "recording", "Сорвалось")["id"]
+    lib.append_provisional_segments(sid, [{"speaker": "BA", "start": 0.0, "end": 4.0, "text": "Обсудим тарифы"},
+                                          {"speaker": "OTHER", "start": 5.0, "end": 9.0, "text": "Тарифы утвердили вчера"}])
+    lib.fail_source(sid, "Config() got an unexpected keyword argument 'deprecated'")
+    c = Client(root)
+    got = c.call("get_meeting", meeting_id=sid)
+    assert got["status"] == "failed" and got["transcript"] == {"lines": 2, "characters": 36, "live_only": True}
+    part = c.call("get_transcript", meeting_id=sid)
+    assert part["transcript"] == "[0] 00:00 Me: Обсудим тарифы\n[1] 00:05 Others: Тарифы утвердили вчера"
+    assert "status: failed" in part["live_only"]
+    hits = [h for h in c.call("search", query="утвердили тарифы")["hits"] if h["meeting_id"] == sid]
+    assert [(h["line"], h["speaker"], h["before"]) for h in hits] == [(1, "Others", "Обсудим тарифы")]
+    assert hits[0]["where"].startswith("live transcript")
+    assert [m["id"] for m in c.call("list_meetings", query="тарифы")["meetings"]] == [sid]
+    assert "live_only" not in c.call("get_transcript", meeting_id=ids["status"])
+    c.close()
+
+
 def test_a_long_transcript_comes_in_parts(library):
     root, lib, _ = library
     sid = meeting(lib, lib.create_project("Длинный"), "Длинная", [("BA", i * 10, f"строка {i} " + "слово " * 40) for i in range(400)])

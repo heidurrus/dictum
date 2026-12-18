@@ -138,8 +138,10 @@ def _install_diarization(log):
     import importlib.util
     if importlib.util.find_spec("pyannote") is not None and importlib.util.find_spec("pyannote.audio") is not None:
         return
-    from core.setup_plan import DIARIZATION_SPEC, PipInstaller
-    PipInstaller().install([DIARIZATION_SPEC], log)
+    from core.setup_plan import DIARIZATION_SPEC, PipInstaller, dist_version
+    # The torch the speech model already runs on stays: a newer one swapped in under the running app breaks its next import.
+    held = [f"{name}=={version}" for name in ("torch", "torchaudio") if (version := dist_version(name))]
+    PipInstaller().install([DIARIZATION_SPEC, *held], log)
     importlib.invalidate_caches()
 
 
