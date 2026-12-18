@@ -118,7 +118,7 @@ def _claude_json(system, user, schema, model, api_key, client=None, max_tokens=C
         # Streaming: extraction output can be long, and streaming avoids request timeouts.
         with client.beta.messages.stream(**params) as stream:
             message = stream.get_final_message()
-    usage.record("llm_cloud", *usage.claude_tokens(message))
+    usage.record("llm_cloud", *usage.claude_tokens(message), bytes_out=usage.request_bytes(params))
     if message.stop_reason == "refusal":
         raise LLMError("Claude declined to process this text.")
     if message.stop_reason == "max_tokens":

@@ -4,6 +4,7 @@ The modules that call a model report here (`record`); the app points the sink at
 Counting must never break the call it counts, so a failing sink is logged and ignored, and nothing is written
 before a sink is set (unit tests of the model code).
 """
+import json
 import logging
 
 log = logging.getLogger("dictum.usage")
@@ -12,7 +13,7 @@ _sink = None
 
 
 def set_sink(fn):
-    """fn(kind, tokens_in, tokens_out, seconds, project_id); None turns counting off."""
+    """fn(kind, tokens_in, tokens_out, seconds, project_id, bytes_out); None turns counting off."""
     global _sink
     _sink = fn
 
@@ -24,12 +25,12 @@ def _int(v):
         return None
 
 
-def record(kind, tokens_in=None, tokens_out=None, seconds=None, project_id=None):
+def record(kind, tokens_in=None, tokens_out=None, seconds=None, project_id=None, bytes_out=None):
     fn = _sink
     if fn is None:
         return
     try:
-        fn(kind, _int(tokens_in), _int(tokens_out), None if seconds is None else float(seconds), project_id)
+        fn(kind, _int(tokens_in), _int(tokens_out), None if seconds is None else float(seconds), project_id, _int(bytes_out))
     except Exception:
         log.exception("Could not record usage")
 
@@ -65,3 +66,11 @@ def audio_seconds(chunks, rate=SAMPLE_RATE):
         shape = getattr(c, "shape", None)
         n += int(shape[-1]) if shape else len(c)
     return n / rate
+
+
+def request_bytes(params):
+    """The size of a request as it goes over the wire (JSON, UTF-8): the side bar's "sent today"."""
+    try:
+        return len(json.dumps(params, ensure_ascii=False, default=str).encode("utf-8"))
+    except (TypeError, ValueError):
+        return None

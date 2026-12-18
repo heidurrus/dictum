@@ -88,9 +88,12 @@ export async function importFiles(list, kind = null) {
   }
 }
 
-export async function transcribeSaved(sourceId, model) {
+// `device` overrides the chosen one: "cpu" retries a meeting the GPU could not take (6.1, the error state).
+export async function transcribeSaved(sourceId, model, device = null) {
   try {
-    const res = await api(`/api/sources/${sourceId}/transcribe`, { method: "POST", body: optionsPayload(model) });
+    const body = optionsPayload(model);
+    if (device) body.device = device;
+    const res = await api(`/api/sources/${sourceId}/transcribe`, { method: "POST", body });
     await loadSources();
     track(sourceId, res.job_id);
   } catch (err) { toast(err.message, { kind: "danger" }); }
@@ -113,11 +116,10 @@ export function askThenRecord() {
   if (app.settings?.consent_reminder === false || consented()) startRecording();
   else cap.consentAsk = true;
 }
-// The shell's record button (rail, phone header): the same flow; the consent sheet is part of Встречи.
+// The shell's record button and ⌘R: the same flow; the consent sheet belongs to the side bar, on every screen.
 export function recordFromShell() {
   if (cap.recording) return;
   askThenRecord();
-  if (cap.consentAsk && app.route.name !== "meetings") go("/meetings");
 }
 export function confirmConsent() {
   cap.consentAsk = false;

@@ -2,7 +2,7 @@
   import { keyOf } from "../lib/keys.js";
   // ⌘K: every screen, meeting and command, by name.
   import Icon from "./Icon.svelte";
-  import { app, t, go, setTheme, isDark, switchProject } from "../lib/state.svelte.js";
+  import { app, t, go, switchProject } from "../lib/state.svelte.js";
   import { DEFAULT_HOTKEYS, comboLabel } from "../lib/hotkeys.js";
   import { reopenOnboarding, startTutorial } from "../lib/onboarding.svelte.js";
 
@@ -24,7 +24,6 @@
     { icon: "skills", label: t("nav.skills"), run: () => go("/skills") },
   ]);
   const commands = $derived([
-    { icon: isDark() ? "sun" : "moon", label: t(isDark() ? "cmd.light" : "cmd.dark"), keys: [comboLabel(hk.theme)], run: () => setTheme(isDark() ? "light" : "dark") },
     { icon: "help", label: t("help.tips"), run: startTutorial },
     { icon: "help", label: t("help.onboarding"), run: reopenOnboarding },
   ]);
@@ -90,7 +89,7 @@
 {/if}
 
 <style>
-  .palette { width: min(640px, 92vw); border-radius: var(--r-xl); background: var(--surface); box-shadow: var(--shadow-3); overflow: hidden;
+  .palette { width: min(640px, 92vw); border-radius: var(--r-xl); background: var(--surface-2); border: 1px solid var(--outline); box-shadow: var(--shadow-2); overflow: hidden;
     animation: drop var(--d-slow) var(--ease-out); }
   .palette-input { display: flex; align-items: center; gap: var(--s-5); height: 52px; padding: 0 var(--s-7); border-bottom: 1px solid var(--outline-2);
     color: var(--text-3); }
@@ -100,9 +99,8 @@
   .pl { display: flex; align-items: center; gap: var(--s-5); height: 36px; padding: 0 var(--s-5); border-radius: var(--r-m); border: 0;
     background: none; width: 100%; text-align: left; cursor: pointer; }
   .pl :global(svg) { color: var(--text-2); }
-  .pl.on { background: var(--primary); color: #fff; }
-  .pl.on :global(svg), .pl.on .t3 { color: #fff; }
-  .pl.on .kbd { background: rgba(255,255,255,.2); color: #fff; }
+  .pl.on { background: var(--surface-4); color: var(--text); }
+  .pl.on :global(svg), .pl.on .t3 { color: var(--text); }
   .keys { margin-left: auto; display: flex; gap: var(--s-2); }
   .none { padding: var(--s-8); text-align: center; color: var(--text-3); }
 </style>

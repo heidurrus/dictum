@@ -77,14 +77,14 @@ library.reset_stale_processing()      # jobs do not survive a restart; let those
 library.recover_interrupted_recordings()   # a recording cut off by a quit or crash: its WAVs stay, offer Расшифровать
 
 
-def _usage_sink(kind, tokens_in, tokens_out, seconds, project_id):
+def _usage_sink(kind, tokens_in, tokens_out, seconds, project_id, bytes_out=None):
     """Settings → stats (5.0 C9): every model call, embedding batch and transcription, against the current project."""
     if project_id is None:
         try:
             project_id = library.current_project()["id"]
         except Exception:
             project_id = None
-    library.add_usage(kind, tokens_in, tokens_out, seconds, project_id)
+    library.add_usage(kind, tokens_in, tokens_out, seconds, project_id, bytes_out=bytes_out)
 
 
 usage_mod.set_sink(_usage_sink)
@@ -602,6 +602,18 @@ def desktop_record_resume():
     return _pause_or_resume("resume")
 
 
+@app.route("/desktop-record/keep", methods=["POST"])
+def desktop_record_keep():
+    """"Не останавливать" (6.1): this recording no longer stops on silence. The setting stays as it is for the next one."""
+    with _recorder_lock:
+        if _recorder is None or not _recorder.recording:
+            return jsonify({"error": "Nothing is being recorded."}), 409
+        watch, _session["silence"] = _session.get("silence"), None
+    if watch is not None:
+        watch.stop()
+    return jsonify({"ok": True})
+
+
 def _finish_recording(opts, title=None, expect_source=None):
     """The Stop path, shared by the Stop button and the auto-stop on silence: stop the recorder and the live
     helpers, finalise the meeting's source (mic.wav / sys.wav stay where they were written, a mixed WAV is made
@@ -1029,6 +1041,15 @@ def api_stats():
         return jsonify({"error": f"period must be one of {sorted(STATS_PERIODS)}"}), 400
     span = STATS_PERIODS[period]
     return jsonify({"period": period, **library.usage_stats(time.time() - span if span else None)})
+
+
+@app.route("/api/today")
+def api_today():
+    """The side bar (6.1): what Dictum sent to the cloud today, how often AI apps read it over MCP, open whispers."""
+    start = datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp()
+    st = library.usage_stats(start)
+    return jsonify({"bytes_cloud": st["bytes_cloud"], "cloud_calls": st["cloud_calls"],
+                    "mcp_calls": mcp_connect.calls_today(), "whispers_open": library.open_whispers()})
 
 
 def _old_model_files():

@@ -4,6 +4,7 @@ Each app starts the local MCP servers listed in a file in the user's home folder
 leaves everything else in the file as it was; the first time, the file is copied next to itself before it is changed.
 A file that can't be read as JSON (or TOML, for Codex) is never touched. The apps read it when they start.
 """
+import datetime as dt
 import json
 import os
 import re
@@ -226,7 +227,7 @@ def app_status(app):
 
 
 def status():
-    return {"apps": [app_status(a) for a in APPS.values()], "last_call": last_call(),
+    return {"apps": [app_status(a) for a in APPS.values()], "last_call": last_call(), "calls_today": calls_today(),
             "cli": f"claude mcp add --scope user {NAME} -- " + _quote(command()),
             "config": json.dumps({"mcpServers": {NAME: _entry()}}, ensure_ascii=False, indent=2)}
 
@@ -256,6 +257,19 @@ def disconnect(app_id):
 
 def _quote(parts):
     return subprocess.list2cmdline(parts) if sys.platform == "win32" else shlex.join(parts)
+
+
+def calls_today(root=None, today=None):
+    """How many requests the AI apps made today (local time), from core/mcp_server.py's log and its rotated copy."""
+    day = (today or dt.date.today()).isoformat()
+    n = 0
+    for name in ("mcp.log.1", "mcp.log"):
+        try:
+            with open(os.path.join(root or paths.app_data_dir(), "logs", name), encoding="utf-8", errors="replace") as f:
+                n += sum(1 for line in f if line.startswith(day))
+        except OSError:
+            pass
+    return n
 
 
 def last_call(root=None):

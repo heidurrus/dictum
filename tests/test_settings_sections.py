@@ -18,7 +18,8 @@ from core.store import Store
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     s = Store(root=str(tmp_path / "lib"))
-    monkeypatch.setattr(usage, "_sink", lambda kind, tin, tout, secs, pid: s.add_usage(kind, tin, tout, secs, pid or "p1"))
+    monkeypatch.setattr(usage, "_sink", lambda kind, tin, tout, secs, pid, sent=None:
+                        s.add_usage(kind, tin, tout, secs, pid or "p1", bytes_out=sent))
     return s
 
 
@@ -125,7 +126,7 @@ def test_usage_aggregation_by_period(tmp_path):
     day = 86400
     s.add_usage("llm_local", 100, 20, at=now[0] - 2 * day)
     s.add_usage("llm_local", 1000, None, at=now[0] - 20 * day)
-    s.add_usage("llm_cloud", 30, 5, at=now[0] - day)
+    s.add_usage("llm_cloud", 30, 5, at=now[0] - day, bytes_out=2048)
     s.add_usage("llm_cloud", None, None, at=now[0] - 40 * day)
     s.add_usage("asr", seconds=61.25, at=now[0] - day)
     s.create_source(p["id"], "audio", "Звонок")
@@ -133,7 +134,7 @@ def test_usage_aggregation_by_period(tmp_path):
     with pytest.raises(ValueError):
         s.add_usage("gpu_minutes", 1)
     week = s.usage_stats(now[0] - 7 * day)
-    assert week == {"tokens_local": 120, "tokens_cloud": 35, "cloud_calls": 1, "meetings": 1,
+    assert week == {"tokens_local": 120, "tokens_cloud": 35, "cloud_calls": 1, "bytes_cloud": 2048, "meetings": 1,
                     "seconds_transcribed": 61.2}
     month = s.usage_stats(now[0] - 30 * day)
     assert month["tokens_local"] == 1120 and month["cloud_calls"] == 1
@@ -196,14 +197,14 @@ def test_settings_hotkeys_conflict(data_dir_settings):
     with pytest.raises(ValueError, match="already used by record"):
         settings.save_settings({"hotkeys": {"whisper": "cmd+r"}})
     with pytest.raises(ValueError, match="used by the system"):
-        settings.save_settings({"hotkeys": {"theme": "cmd+space"}})
+        settings.save_settings({"hotkeys": {"nav3": "cmd+space"}})
     for bad in ("d", "cmd+", "cmd+shift", "hyper+d", "cmd+cmd+d"):
         with pytest.raises(ValueError):
-            settings.save_settings({"hotkeys": {"theme": bad}})
+            settings.save_settings({"hotkeys": {"nav3": bad}})
     # A swap in one request is fine; the map stays free of duplicates.
-    out = settings.save_settings({"hotkeys": {"theme": "cmd+k", "palette": "cmd+j"}})
-    assert out["hotkeys"]["theme"] == "cmd+k" and out["hotkeys"]["palette"] == "cmd+j"
-    assert settings.save_settings({"hotkeys": {"theme": "f5"}})["hotkeys"]["theme"] == "f5"   # an F-key may go bare
+    out = settings.save_settings({"hotkeys": {"nav3": "cmd+k", "palette": "cmd+j"}})
+    assert out["hotkeys"]["nav3"] == "cmd+k" and out["hotkeys"]["palette"] == "cmd+j"
+    assert settings.save_settings({"hotkeys": {"nav3": "f5"}})["hotkeys"]["nav3"] == "f5"   # an F-key may go bare
     assert settings.load_settings()["hotkeys"]["whisper"] == "alt+shift+d"
 
 

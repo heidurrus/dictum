@@ -5,7 +5,7 @@
   import { api } from "../lib/api.js";
   import { keyOf } from "../lib/keys.js";
   import { DEFAULT_HOTKEYS, comboLabel } from "../lib/hotkeys.js";
-  import { RAIL_ITEMS, RAIL_SETTINGS } from "./Rail.svelte";
+  import { NAV_ITEMS, NAV_SETTINGS } from "./Sidebar.svelte";
   import { t } from "../lib/state.svelte.js";
 
   let { s, save } = $props();
@@ -21,7 +21,7 @@
   const ORDER = ["cmd", "ctrl", "alt", "shift"];
   const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
   const map = $derived({ ...DEFAULT_HOTKEYS, ...(s.hotkeys || {}) });
-  const NAV = [...RAIL_ITEMS, RAIL_SETTINGS];
+  const NAV = [...NAV_ITEMS, NAV_SETTINGS];
   const name = a => /^nav\d$/.test(a) ? t("set.k.nav", { name: t(NAV[Number(a.slice(3)) - 1]?.key || "") }) : t("set.k." + a);
 
   // Same spelling and order as core/settings.normalize_combo.

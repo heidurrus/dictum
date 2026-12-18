@@ -13,10 +13,14 @@ export function fmtDuration(seconds, lang = "ru") {
   return m >= 1 ? `${m} ${unit.min}` : `${Math.round(seconds)} ${unit.s}`;
 }
 
+// "18 дек 08:34" (6.1); another year shows it: "02 дек 2025 10:00".
+const MONTHS = { ru: ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"],
+                 en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] };
 export function fmtDate(epochSeconds, lang) {
   if (!epochSeconds) return "";
-  return new Date(epochSeconds * 1000).toLocaleString(lang === "en" ? "en-GB" : "ru-RU",
-    { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const d = new Date(epochSeconds * 1000), pad = n => String(n).padStart(2, "0");
+  const year = d.getFullYear() !== new Date().getFullYear() ? ` ${d.getFullYear()}` : "";
+  return `${pad(d.getDate())} ${(MONTHS[lang] || MONTHS.ru)[d.getMonth()]}${year} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function esc(value) {
@@ -28,7 +32,9 @@ export function renderMarkdown(md) {
   const inline = t => t
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
     .replace(/(^|[^*\w])\*(?!\s)([^*]+?)\*(?![*\w])/g, "$1<i>$2</i>")        // *italic* (meeting notes)
-    .replace(/\[([^[\]]{1,60}?,\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[–-]\s*\d{1,2}:\d{2}(?::\d{2})?)?)\]/g, '<span class="ref">[$1]</span>');
+    // [Name, mm:ss]: the time code is shown, the name goes into the tooltip (6.1).
+    .replace(/\[([^[\]]{1,60}?),\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[–-]\s*\d{1,2}:\d{2}(?::\d{2})?)?)\]/g,
+             '<span class="ref" title="$1">$2</span>');
   let html = "", list = null;
   const close = () => { if (list) { html += `</${list}>`; list = null; } };
   for (const raw of esc(md).split("\n")) {

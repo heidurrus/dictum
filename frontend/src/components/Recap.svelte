@@ -86,9 +86,9 @@
 </script>
 
 <div class="recap">
-  <div class="rc-seg" role="group" aria-label={t("rc.style")}>
+  <div class="seg rc-seg" role="group" aria-label={t("rc.style")}>
     {#each STYLES as s (s)}
-      <button class:on={style === s} aria-pressed={style === s} onclick={() => pick(s)}>{t("rc." + s)}</button>
+      <button aria-pressed={style === s} onclick={() => pick(s)}>{t("rc." + s)}</button>
     {/each}
   </div>
   {#if error}
@@ -100,13 +100,17 @@
     <p class="hint"><span class="spinner"></span> {t(running.incremental ? "rc.updating" : "rc.writing", { s: tick })}</p>
   {:else if row}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="md summary" class:refs={!!onref} onclick={onClick}>{@html renderMarkdown(row.text)}</div>
-    <p class="hint rc-foot">
-      <span>{t("meet.updated", { when: fmtDate(row.created_at, app.lang), model: row.model })}</span> ·
-      <button class="link rc-update" disabled={!newCount || !!running} onclick={() => run(true)}
-              title={newCount ? t("rc.new_n", { n: newCount }) : t("rc.none_new")}>{t("rc.update_new")}</button> ·
-      <button class="link rc-rebuild" disabled={!!running} onclick={() => run(false)}>{t("rc.rebuild")}</button>
-    </p>
+    <div class="md summary" class:refs={!!onref} class:todo={style === "actions"} onclick={onClick}>{@html renderMarkdown(row.text)}</div>
+    {#if style === "actions"}<p class="due-note">{t("rc.due_note")}</p>{/if}
+    <div class="rc-foot">
+      <p class="fresh">
+        {#if newCount}<span>{t("rc.new_n", { n: newCount })}</span>
+          <button class="btn sm rc-update" disabled={!!running} onclick={() => run(true)}>{t("rc.update_new")}</button>
+        {:else}<span class="t2">{t("rc.none_new")}</span>{/if}
+        <button class="btn sm ghost rc-rebuild" disabled={!!running} onclick={() => run(false)}>{t("rc.rebuild")}</button>
+      </p>
+      <p class="mono t3 when">{t("meet.updated", { when: fmtDate(row.created_at, app.lang), model: row.model })}</p>
+    </div>
   {:else if hasText && !error}
     <div class="empty small"><p>{t("rc.none")}</p>
       <button class="btn" onclick={() => run(false)} disabled={!!running}><Icon name="spark" size={14} /> {t("rc.make")}</button></div>
@@ -114,17 +118,27 @@
 </div>
 
 <style>
-  .recap { display: grid; gap: 10px; align-content: start; min-width: 0; }
-  .rc-seg { display: inline-flex; justify-self: start; background: var(--surface-2); border-radius: 20px; padding: 3px; gap: 2px; max-width: 100%; overflow-x: auto; }
-  .rc-seg button { height: 32px; padding: 0 14px; border: 0; border-radius: 17px; background: none; font: 500 13px/1 var(--font); color: var(--text-2);
-    cursor: pointer; white-space: nowrap; }
-  .rc-seg button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
-  .hint { color: var(--text-3); font-size: 12px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-  .link { border: 0; background: none; padding: 0; font: inherit; color: var(--primary); cursor: pointer; }
-  .link:hover:not(:disabled) { text-decoration: underline; }
-  .link:disabled { color: var(--text-3); cursor: default; }
-  .summary.refs :global(.ref) { color: var(--primary); cursor: pointer; }
-  .summary.refs :global(.ref:hover) { text-decoration: underline; }
+  .recap { display: grid; gap: 16px; align-content: start; min-width: 0; }
+  .rc-seg { justify-self: start; overflow-x: auto; }
+  .hint { color: var(--text-3); font-size: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .summary { font-size: 15px; line-height: 1.6; }
+  .summary :global(ul) { list-style: none; padding: 0; display: grid; gap: 12px; margin: 0 0 12px; }
+  .summary :global(li) { position: relative; padding-left: 17px; margin: 0; }
+  .summary :global(li::before) { content: ""; position: absolute; left: 0; top: 10px; width: 5px; height: 5px; border-radius: 50%; background: var(--text); }
+  .summary :global(.ref) { font: 400 12px/1 var(--mono); color: var(--text-2); border: 1px solid var(--outline); border-radius: var(--r-xs);
+    padding: 2px 6px; white-space: nowrap; margin-left: 2px; vertical-align: 1px; }
+  .summary.refs :global(.ref) { cursor: pointer; transition: color var(--d-base), border-color var(--d-base); }
+  .summary.refs :global(.ref:hover) { color: var(--text); border-color: var(--field-focus); }
+  /* Действия: each item is a line with an empty box, like a to-do list */
+  .summary.todo :global(ul) { gap: 0; }
+  .summary.todo :global(li) { padding: 12px 0 12px 32px; border-bottom: 1px solid var(--outline-2); }
+  .summary.todo :global(li::before) { top: 16px; width: 16px; height: 16px; border-radius: 4px; background: none; border: 1.5px solid #6E6E76; box-sizing: border-box; }
+  .summary.todo :global(li b) { display: block; font-weight: 400; }
+  .due-note { font-size: 12px; color: var(--text-3); margin-top: -8px; }
+  .rc-foot { display: grid; gap: 8px; }
+  .fresh { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; font-size: 13px;
+    padding: 12px; border-radius: var(--r-m); background: var(--surface-2); }
+  .when { font-size: 12px; }
   .empty.small { padding: 24px 0; }
   .empty.small p { font-size: var(--size-body); }
 </style>

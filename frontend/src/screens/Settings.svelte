@@ -1,7 +1,6 @@
 <script>
   // Settings as sections (spec 5.0 C9, prototype-v5 pageSettings): a left column of sections and cards per section,
   // #/settings/<section>; #/settings opens the first. Every 4.x control is kept, moved into its section.
-  import Page from "../components/Page.svelte";
   import LocalModel from "../components/LocalModel.svelte";
   import SettingsModels from "../components/SettingsModels.svelte";
   import SettingsMcp from "../components/SettingsMcp.svelte";
@@ -11,9 +10,8 @@
   import { api } from "../lib/api.js";
   import { saveUrl } from "../lib/save.js";
   import { LANGS } from "../lib/i18n.js";
-  import { DEFAULT_HOTKEYS, comboLabel } from "../lib/hotkeys.js";
   import { cap, loadMics } from "../lib/capture.svelte.js";
-  import { app, t, go, setLang, setTheme, currentProject, loadProjects, switchProject, toast } from "../lib/state.svelte.js";
+  import { app, t, go, setLang, currentProject, loadProjects, switchProject, toast } from "../lib/state.svelte.js";
 
   let s = $state(null);              // server settings payload
   let projectName = $state("");
@@ -63,8 +61,9 @@
   }
 
   // ── sections ──
-  const ALL = [["project", "cube"], ["mcp", "spark"], ["models", "wave"], ["privacy", "lock"], ["storage", "folder"], ["record", "mic"],
-               ["keys", "bolt"], ["interface", "sun"], ["system", "info"]];
+  // 6.1: no light theme any more, so Интерфейс (the language) joined Система.
+  const ALL = [["project", "cube"], ["models", "wave"], ["mcp", "spark"], ["privacy", "lock"], ["storage", "folder"], ["record", "mic"],
+               ["keys", "bolt"], ["system", "info"]];
   const sections = $derived(ALL.filter(([id]) => id !== "project" && id !== "privacy" || currentProject()));
   const sec = $derived(sections.some(([id]) => id === app.route.section) ? app.route.section : sections[0][0]);
 
@@ -86,13 +85,11 @@
     [t("env.sysaudio"), app.health.system_audio_capture ? t("env.supported") : t("env.unsupported"), app.health.system_audio_capture],
   ] : []);
 
-  const back = $derived(app.returnTo && app.returnTo.name !== "settings" ? app.returnTo : null);
-  const backName = $derived(back ? t("nav." + ({ transcript: "meetings", home: "meetings" }[back.name] || back.name)) : "");
 </script>
 
-<Page title={t("set.title")} sub={t("set.sub")} crumb={backName} crumbPath={back?.hash || ""} card={false}>
-  <div class="settings-page">
-    <nav class="setnav card-m" aria-label={t("set.title")}>
+<div class="settings-page">
+    <nav class="setnav" aria-label={t("set.title")}>
+      <p class="cap navcap">{t("set.title")}</p>
       {#each sections as [id, icon] (id)}
         <button class="node cat" data-section={id} aria-current={sec === id ? "page" : undefined} onclick={() => go("/settings/" + id)}>
           <Icon name={icon} size={18} /> <span class="trunc">{t("set.cat." + id)}</span></button>
@@ -100,7 +97,7 @@
       <button class="node cat" data-section="skills" onclick={() => go("/skills")}><Icon name="skills" size={18} /> <span class="trunc">{t("nav.skills")}</span></button>
     </nav>
     <div class="setcards scroll" data-section={sec}>
-      <h2 class="sec-title">{t("set.cat." + sec)}</h2>
+      <h1 class="sec-title">{t("set.cat." + sec)}</h1>
 
       {#if sec === "project" && currentProject()}
         <div class="setcard card-m" id="set-project">
@@ -219,7 +216,7 @@
       {:else if sec === "keys" && s}
         <SettingsHotkeys {s} {save} />
 
-      {:else if sec === "interface"}
+      {:else if sec === "system"}
         <div class="setcard card-m">
           <div class="row first">
             <span class="l"><b>{t("set.language")}</b></span>
@@ -229,20 +226,8 @@
               {/each}
             </div>
           </div>
-          <div class="row">
-            <span class="l"><b>{t("set.theme")}</b><small>{t("set.theme_hint", { key: comboLabel(app.settings?.hotkeys?.theme || DEFAULT_HOTKEYS.theme) })}</small></span>
-            <div class="seg" role="group" aria-label={t("set.theme")}>
-              {#each ["auto", "light", "dark"] as th (th)}
-                <button aria-pressed={app.theme === th} onclick={() => setTheme(th)}>{t("theme.s." + th)}</button>
-              {/each}
-            </div>
-          </div>
-        </div>
-
-      {:else if sec === "system"}
-        <div class="setcard card-m">
           {#if app.health?.version}
-            <div class="row first"><span class="l"><b>{t("app.name")}</b></span><span class="t2 num version">v{app.health.version}</span></div>
+            <div class="row"><span class="l"><b>{t("app.name")}</b></span><span class="t2 num version">v{app.health.version}</span></div>
           {/if}
           <div class="row">
             <span class="l"><b>{t("set.sys.data")}</b><small class="mono">{dataDir}</small></span>
@@ -258,43 +243,43 @@
           <h3>{t("set.cat.system")}</h3>
           {#each env as [name, value, ok] (name)}
             <div class="row"><span class="l"><b>{name}</b></span>
-              <span class="status" class:ok class:danger={!ok}><Icon name={ok ? "check" : "warn"} size={12} /> {value}</span></div>
+              <span class="status" class:ok class:danger={!ok}>{value}</span></div>
           {/each}
         </div>
       {/if}
     </div>
-  </div>
-</Page>
+</div>
 
 <style>
-  .settings-page { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; height: 100%; min-height: 0; }
-  .setnav { padding: 10px 8px; align-self: start; display: grid; gap: 2px; }
-  .setnav .node { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 14px; border-radius: 14px; border: 0; background: none;
-    color: var(--text-2); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
-  .setnav .node:hover { background: var(--surface-2); }
-  .setnav .node[aria-current="page"] { background: var(--secondary-c); color: var(--on-secondary-c); }
-  .setcards { display: grid; gap: 14px; align-content: start; min-height: 0; overflow: auto; padding-bottom: 24px; max-width: 980px; }
-  .sec-title { font: 600 20px/28px var(--font, inherit); margin: 4px 0 0; }
-  .settings-page :global(.card-m) { background: var(--surface); border-radius: 24px; box-shadow: var(--shadow-1); }
-  .settings-page :global(.setcard) { padding: 18px 20px; }
+  .settings-page { display: grid; grid-template-columns: 232px minmax(0, 1fr); height: 100%; min-height: 0; }
+  .setnav { padding: 24px 12px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--outline-2); min-height: 0; overflow-y: auto; }
+  .navcap { margin: 0 12px 12px; }
+  .setnav .node { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: var(--r-m); border: 0; background: none;
+    color: var(--text-2); font: 500 14px/1 var(--font); cursor: pointer; text-align: left; transition: background var(--d-base), color var(--d-base); }
+  .setnav .node:hover { background: var(--hover); color: var(--text); }
+  .setnav .node[aria-current="page"] { background: var(--nav-on); color: var(--text); }
+  .setcards { display: grid; gap: 16px; align-content: start; min-height: 0; overflow: auto; padding: 24px var(--gutter) 40px; }
+  .setcards > :global(*) { max-width: 980px; }
+  .sec-title { font: 600 28px/1.2 var(--font); letter-spacing: -.02em; }
+  .settings-page :global(.setcard) { padding: 16px 20px; }
   .settings-page :global(.setcard h3) { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
-  .settings-page :global(.setcard .d) { color: var(--text-2); font-size: 13px; margin-bottom: 8px; }
-  .settings-page :global(.row) { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--outline-2); flex-wrap: wrap; }
+  .settings-page :global(.setcard .d) { color: var(--text-2); font-size: 13px; margin-bottom: 8px; max-width: 72ch; }
+  .settings-page :global(.row) { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid var(--outline-2); flex-wrap: wrap; }
   .settings-page :global(.row.first), .settings-page :global(.setcard > .row:first-child) { border-top: 0; }
   .settings-page :global(label.row) { cursor: pointer; }
   .settings-page :global(.row.col) { flex-direction: column; align-items: stretch; }
   .settings-page :global(.row .l) { flex: 1; min-width: 200px; }
-  .settings-page :global(.row .l b) { display: block; font-weight: 500; }
-  .settings-page :global(.row .l small) { display: block; color: var(--text-3); font-size: 12px; line-height: 17px; max-width: 64ch; }
+  .settings-page :global(.row .l b) { display: block; font-weight: 500; font-size: 15px; }
+  .settings-page :global(.row .l small) { display: block; color: var(--text-2); font-size: 13px; line-height: 18px; max-width: 64ch; margin-top: 2px; }
   .w-320 { width: 320px; max-width: 100%; }
   .w-80 { width: 80px; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   label.btn { position: relative; cursor: pointer; }
-  .provider-row.current b { color: var(--primary); }
-  .status.ok { color: var(--ok); } .status.danger { color: var(--danger); }
+  .provider-row.current b { color: var(--text); }
   @container ws (max-width: 760px) {
     .settings-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-    .setnav { display: flex; overflow-x: auto; padding: 6px; }
-    .setnav .node { flex: none; height: 36px; }
+    .setnav { flex-direction: row; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--outline-2); }
+    .navcap { display: none; }
+    .setnav .node { flex: none; }
   }
 </style>

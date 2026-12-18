@@ -1,25 +1,32 @@
-/* Dictum 5: the design tokens. The colours are the tonal set of docs/design/prototype-v5.html (light, system dark,
-   forced dark); below them the scales every screen shares (space, type, sizes, motion, focus). */
+/* Dictum 6: the design tokens. One dark theme (there is no light one since 6.1): OLED black, warm white text,
+   1 px hairlines, red only for recording. The colours come from the 6.1 redesign; below them the scales every
+   screen shares (space, type, sizes, motion, focus). */
 :root {
-  color-scheme: light;
-  --bg: #F3F2F8; --surface: #FFFFFF; --surface-2: #ECEAF2; --surface-3: #E2E0EA; --surface-4: #D8D6E0;
-  --text: #1B1B21; --text-2: #45464F; --text-3: #75767F;
-  --primary: #0B57D0; --on-primary: #FFFFFF; --primary-c: #D3E3FD; --on-primary-c: #041E49;
-  --secondary-c: #DEE3F5; --on-secondary-c: #171B2C;
-  --outline: #C4C6D0; --outline-2: #E1E2EC;
-  --ok: #1E8E3E; --ok-c: #DCF3E2; --warn: #9A5A00; --warn-c: #FFEBCC; --danger: #B3261E; --danger-c: #F9DEDC; --rec: #D93025;
-  --mark: #FFF1B8; --mic: #0B57D0; --sys: #1E8E3E;
-  --hud: #1F1F24; --hud-2: #2B2B31; --hud-text: #F2F1F7; --hud-text-2: #B6B5BF;
-  --type-br: #5B45C9; --type-fr: #0B57D0; --type-nfr: #0A6D66; --type-rsk: #B0471B; --type-as: #6A5A36; --type-q: #9A3A9E;
-  --spk-1: #0B57D0; --spk-2: #1E8E3E; --spk-3: #9A5A00; --spk-4: #9A3A9E; --spk-5: #0A6D66;
-  --ins: rgba(30,142,62,.14); --del: rgba(179,38,30,.12); --scrim: rgba(27,27,33,.32); --hud-line: rgba(255,255,255,.14);
-  --shadow-1: 0 1px 2px rgba(27,27,33,.06), 0 1px 1px rgba(27,27,33,.03);
-  --shadow-2: 0 2px 6px rgba(27,27,33,.08), 0 8px 24px rgba(27,27,33,.08);
-  --shadow-3: 0 8px 28px rgba(27,27,33,.16), 0 24px 64px rgba(27,27,33,.18);
+  color-scheme: dark;
+  /* surfaces, darkest first: the window, the side bar and cards, fields, buttons, pressed/selected */
+  --bg: #0B0B0C; --surface: #0E0E10; --surface-2: #131315; --surface-3: #18181B; --surface-4: #2A2A2E;
+  --hover: #151517; --selected: #1A1A1D; --nav-on: #1C1C1F; --head-row: #111113;
+  --text: #EDEDEA; --text-2: #A3A29C; --text-3: #8A8984;
+  /* the primary action is warm white on black */
+  --primary: #EDEDEA; --on-primary: #0B0B0C; --primary-c: #26262A; --on-primary-c: #EDEDEA;
+  --secondary-c: #1C1C1F; --on-secondary-c: #EDEDEA;
+  --outline: #303035; --outline-2: #222226; --outline-3: #404046; --field-line: #26262A; --field-focus: #5A5A62;
+  --ok: #4ADE80; --ok-c: #10241A; --warn: #FBBF24; --warn-c: #2A2110; --danger: #FF6B61; --danger-c: #2B1312;
+  --rec: #FF453A; --on-rec: #160403;
+  --mark: #3D3417; --mic: #EDEDEA; --sys: #A3A29C;
+  --hud: #1C1C1F; --hud-2: #26262A; --hud-text: #EDEDEA; --hud-text-2: #A3A29C;
+  --type-br: #ADA0FF; --type-fr: #A8C7FA; --type-nfr: #52D0C4; --type-rsk: #FFA06E; --type-as: #CDB98C; --type-q: #E590EA;
+  --spk-1: #A8C7FA; --spk-2: #6DD58C; --spk-3: #F0B548; --spk-4: #E590EA; --spk-5: #52D0C4;
+  --ins: rgba(74,222,128,.16); --del: rgba(255,107,97,.16); --scrim: rgba(0,0,0,.62); --hud-line: rgba(255,255,255,.12);
+  --shadow-1: none;
+  --shadow-2: 0 8px 24px rgba(0,0,0,.5);
+  --shadow-3: 0 16px 48px rgba(0,0,0,.65), 0 0 0 1px #303035;
   --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --r-xs: 4px; --r-s: 10px; --r-m: 16px; --r-l: 24px; --r-xl: 28px; --r-full: 999px;
-  --rail: 88px;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* the recorder's dot-matrix type: digits and Latin only (Doto has no Cyrillic) */
+  --pixel: "Doto", "JetBrains Mono", ui-monospace, monospace;
+  --r-xs: 4px; --r-s: 6px; --r-m: 8px; --r-l: 12px; --r-xl: 16px; --r-full: 999px;
+  --side: 236px;
 
   /* type: size / line height (400 body, 500 controls, 600 titles) */
   --size-caption: 11px; --lh-caption: 14px;
@@ -28,7 +35,7 @@
   --size-item: 14px;    --lh-item: 20px;
   --size-read: 15px;    --lh-read: 24px;
   --size-title-3: 15px; --lh-title-3: 20px;
-  --size-title-2: 17px; --lh-title-2: 22px;
+  --size-title-2: 18px; --lh-title-2: 24px;
   --size-title-1: 22px; --lh-title-1: 28px;
   --size-large: 28px;   --lh-large: 34px;
   --size-mono: 12px;    --lh-mono: 18px;
@@ -39,9 +46,9 @@
   --s-7: 20px; --s-8: 24px; --s-9: 32px; --s-10: 40px; --s-11: 56px; --s-12: 72px;
 
   /* sizes; pane widths are fractions of the workspace (container units) */
-  --h-ctl-sm: 24px; --h-ctl: 28px; --h-ctl-lg: 36px; --h-toolbar: 52px; --h-scope: 40px;
-  --gutter: clamp(16px, 1.6vw, 32px);
-  --w-inspector: clamp(320px, 32cqw, 480px);
+  --h-ctl-sm: 32px; --h-ctl: 36px; --h-ctl-lg: 40px; --h-toolbar: 64px; --h-scope: 44px;
+  --gutter: 24px;
+  --w-inspector: clamp(340px, 30cqw, 440px);
   --w-context: clamp(380px, 25cqw, 640px);
   --w-outline: clamp(208px, 16cqw, 320px);
   --w-list: clamp(264px, 20cqw, 400px);
@@ -49,44 +56,14 @@
   --content-w: 1180px; --content-wide: 1600px; --narrow-w: 720px;
 
   /* motion */
-  --d-instant: 80ms; --d-fast: 140ms; --d-base: 220ms; --d-slow: 320ms;
+  --d-instant: 80ms; --d-fast: 140ms; --d-base: 200ms; --d-slow: 300ms;
   --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-in: cubic-bezier(.4, 0, 1, 1); --ease-spring: cubic-bezier(.34, 1.36, .64, 1);
-  --blur-hud: saturate(1.6) blur(24px);
+  --blur-hud: saturate(1.4) blur(20px);
 
   /* focus */
-  --ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--primary);
-  --ring-inset: inset 0 0 0 2px var(--primary);
-  --ring-field: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent);
-}
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  color-scheme: dark;
-  --bg: #121216; --surface: #1C1C21; --surface-2: #26262C; --surface-3: #30303A; --surface-4: #3B3B46;
-  --text: #E5E2EC; --text-2: #C5C4CF; --text-3: #8F8F9A;
-  --primary: #A8C7FA; --on-primary: #062E6F; --primary-c: #0842A0; --on-primary-c: #D3E3FD;
-  --secondary-c: #3A3F52; --on-secondary-c: #DCE2F5;
-  --outline: #8E9099; --outline-2: #3A3A44;
-  --ok: #6DD58C; --ok-c: #0F3D20; --warn: #F0B548; --warn-c: #4A3000; --danger: #F2B8B5; --danger-c: #5C1A14; --rec: #FF6B5E;
-  --mark: #4D4218; --mic: #A8C7FA; --sys: #6DD58C;
-  --hud: #2A2A31; --hud-2: #35353D;
-  --type-br: #ADA0FF; --type-fr: #A8C7FA; --type-nfr: #52D0C4; --type-rsk: #FFA06E; --type-as: #CDB98C; --type-q: #E590EA;
-  --spk-1: #A8C7FA; --spk-2: #6DD58C; --spk-3: #F0B548; --spk-4: #E590EA; --spk-5: #52D0C4;
-  --ins: rgba(109,213,140,.18); --del: rgba(242,184,181,.18); --scrim: rgba(0,0,0,.56);
-  --shadow-1: 0 1px 2px rgba(0,0,0,.4); --shadow-2: 0 4px 16px rgba(0,0,0,.45); --shadow-3: 0 16px 48px rgba(0,0,0,.6);
-} }
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #121216; --surface: #1C1C21; --surface-2: #26262C; --surface-3: #30303A; --surface-4: #3B3B46;
-  --text: #E5E2EC; --text-2: #C5C4CF; --text-3: #8F8F9A;
-  --primary: #A8C7FA; --on-primary: #062E6F; --primary-c: #0842A0; --on-primary-c: #D3E3FD;
-  --secondary-c: #3A3F52; --on-secondary-c: #DCE2F5;
-  --outline: #8E9099; --outline-2: #3A3A44;
-  --ok: #6DD58C; --ok-c: #0F3D20; --warn: #F0B548; --warn-c: #4A3000; --danger: #F2B8B5; --danger-c: #5C1A14; --rec: #FF6B5E;
-  --mark: #4D4218; --mic: #A8C7FA; --sys: #6DD58C;
-  --hud: #2A2A31; --hud-2: #35353D;
-  --type-br: #ADA0FF; --type-fr: #A8C7FA; --type-nfr: #52D0C4; --type-rsk: #FFA06E; --type-as: #CDB98C; --type-q: #E590EA;
-  --spk-1: #A8C7FA; --spk-2: #6DD58C; --spk-3: #F0B548; --spk-4: #E590EA; --spk-5: #52D0C4;
-  --ins: rgba(109,213,140,.18); --del: rgba(242,184,181,.18); --scrim: rgba(0,0,0,.56);
-  --shadow-1: 0 1px 2px rgba(0,0,0,.4); --shadow-2: 0 4px 16px rgba(0,0,0,.45); --shadow-3: 0 16px 48px rgba(0,0,0,.6);
+  --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--text);
+  --ring-inset: inset 0 0 0 2px var(--text);
+  --ring-field: 0 0 0 1px var(--field-focus);
 }
 @media (prefers-contrast: more) {
   :root { --text-3: var(--text-2); --outline-2: var(--outline); }

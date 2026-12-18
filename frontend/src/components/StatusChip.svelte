@@ -51,26 +51,28 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="chip-wrap" bind:this={wrap}>
-  <button class="status-chip" class:idle={!recOn && !first} onclick={onChip} title={recOn ? t("status.open_recording") : t("status.title")}
-          aria-label={text} aria-haspopup={recOn ? undefined : "dialog"} aria-expanded={recOn ? undefined : open}>
-    {#if recOn}<span class="rec" aria-hidden="true"></span>
-    {:else if first}<span class="ring" class:spin={first.progress == null} style:--p={first.progress ?? 25} aria-hidden="true"></span>
-    {:else}<span class="ok" aria-hidden="true"></span>{/if}
-    <span class="txt">{text}</span>
-  </button>
+  {#if recOn}
+    <button class="btn sm ghost status-chip" onclick={onChip} title={t("status.open_recording")} aria-label={text}>
+      <span class="rec" aria-hidden="true"></span><span class="txt">{text}</span></button>
+  {:else if first}
+    <button class="btn sm status-chip busy" class:open onclick={onChip} title={t("status.title")} aria-label={text} aria-haspopup="dialog" aria-expanded={open}>
+      <span class="spin" aria-hidden="true"></span><span class="txt">{jobs.length > 1 ? t("status.jobs_n", { n: jobs.length }) : text}</span>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></button>
+  {:else}
+    <button class="idle status-chip" onclick={onChip} title={t("status.title")} aria-label={text} aria-haspopup="dialog" aria-expanded={open}>
+      <span class="ok" aria-hidden="true"></span><span class="txt">{text}</span></button>
+  {/if}
   {#if open}
     <div class="menu jobs-pop" role="dialog" aria-label={t("status.title")}>
-      <p class="menu-label">{t("status.title")}</p>
-      {#each jobs as j (j.id)}
-        <div class="job">
+      <p class="menu-label">{t("status.title")}{jobs.length ? ` · ${jobs.length}` : ""}</p>
+      {#each jobs as j, i (j.id)}
+        <div class="job" class:first={i === 0}>
           <div class="row">
-            <span class="grow trunc"><b>{kindText(j)}</b>{j.label ? " · " + j.label : ""}</span>
-            <span class="t3 num">{[j.progress != null ? j.progress + "%" : "", elapsed(j)].filter(Boolean).join(" · ")}</span>
+            <span class="grow"><b>{kindText(j)}</b>{#if j.label}<span class="sub trunc">{j.label}</span>{/if}</span>
+            {#if j.cancellable && j.cancel_url}<button class="btn sm" onclick={() => cancel(j)}>{t("status.cancel")}</button>{/if}
           </div>
-          <div class="bar" class:unknown={j.progress == null}><i style:width={(j.progress ?? 100) + "%"}></i></div>
-          {#if j.cancellable && j.cancel_url}
-            <button class="btn sm ghost" onclick={() => cancel(j)}>{t("status.cancel")}</button>
-          {/if}
+          {#if j.progress != null}<div class="bar"><i style:width={j.progress + "%"}></i></div>{/if}
+          <span class="mono t2">{[j.progress != null ? j.progress + "%" : "", elapsed(j)].filter(Boolean).join(" · ")}</span>
         </div>
       {:else}
         <p class="none t3">{t("status.none")}</p>
@@ -81,31 +83,25 @@
 
 <style>
   .chip-wrap { position: relative; flex: none; }
-  .status-chip { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 12px; border: 0; border-radius: 18px;
-    background: var(--surface); box-shadow: var(--shadow-1); color: var(--text-2); font-weight: 500; cursor: pointer; max-width: 46vw; }
-  .status-chip:hover { background: color-mix(in srgb, var(--surface), var(--text) 4%); }
-  .status-chip.idle { color: var(--text-3); }
+  .status-chip { max-width: 46vw; }
+  .status-chip.busy { color: var(--text); }
+  .status-chip.open { border-color: var(--field-focus); }
+  .idle { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border: 0; background: none; border-radius: var(--r-m);
+    color: var(--text-2); font: 400 13px/1 var(--font); cursor: pointer; }
+  .idle:hover { color: var(--text); }
   .txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ring { width: 16px; height: 16px; border-radius: 50%; flex: none; position: relative;
-    background: conic-gradient(var(--primary) calc(var(--p) * 1%), var(--surface-3) 0); }
-  .ring::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--surface); }
-  .ring.spin { animation: spin 1.2s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .rec { width: 10px; height: 10px; border-radius: 50%; background: var(--rec); flex: none; animation: pulse 1.4s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: .35; } }
-  .ok { width: 8px; height: 8px; border-radius: 50%; background: var(--surface-4); flex: none; }
-  .jobs-pop { right: 0; top: calc(100% + 6px); width: 320px; }
-  .job { padding: 6px var(--s-4) 8px; display: grid; gap: 6px; }
-  .job + .job { border-top: 1px solid var(--outline-2); }
-  .row { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-  .bar { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
-  .bar i { display: block; height: 100%; background: var(--primary); border-radius: 2px; }
-  .bar.unknown i { opacity: .35; }
-  .job .btn { justify-self: start; }
+  .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--outline); border-top-color: var(--text); flex: none;
+    animation: spin 900ms linear infinite; }
+  .rec { width: 8px; height: 8px; border-radius: 50%; background: var(--rec); flex: none; animation: blink 1.4s ease-in-out infinite; }
+  .ok { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+  .jobs-pop { right: 0; top: calc(100% + 8px); width: 400px; padding: 8px; }
+  .job { padding: 8px; display: grid; gap: 8px; border-radius: var(--r-m); }
+  .job.first { background: var(--selected); }
+  .row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .row b { display: block; font-weight: 500; }
+  .sub { display: block; font-size: 13px; color: var(--text-2); }
   .none { padding: var(--s-3) var(--s-4) var(--s-4); margin: 0; }
   @media (max-width: 760px) {
-    .status-chip { padding: 0 10px; gap: 0; }
     .status-chip .txt { display: none; }
-    .ring { width: 18px; height: 18px; }
   }
 </style>
