@@ -39,7 +39,7 @@
 <style>
   .topbar { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px var(--gutter); border-bottom: 1px solid var(--outline-2);
     flex: none; min-width: 0; position: relative; z-index: 20; }
-  .find { flex: 1; min-width: 200px; max-width: 520px; height: 40px; justify-content: space-between; color: var(--text-3); font-weight: 400; }
+  .find { flex: 1; min-width: 200px; max-width: 520px; height: var(--h-ctl); justify-content: space-between; color: var(--text-3); font-weight: 400; }
   .find:hover:not(:disabled) { color: var(--text-2); }
   .find .l { display: flex; align-items: center; gap: 8px; }
   .help-wrap { position: relative; }

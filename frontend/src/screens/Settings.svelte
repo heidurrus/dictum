@@ -3,6 +3,7 @@
   // #/settings/<section>; #/settings opens the first. Every 4.x control is kept, moved into its section.
   import LocalModel from "../components/LocalModel.svelte";
   import SettingsModels from "../components/SettingsModels.svelte";
+  import Skills from "./Skills.svelte";
   import SettingsMcp from "../components/SettingsMcp.svelte";
   import SettingsStorage from "../components/SettingsStorage.svelte";
   import SettingsHotkeys from "../components/SettingsHotkeys.svelte";
@@ -65,7 +66,9 @@
   const ALL = [["project", "cube"], ["models", "wave"], ["mcp", "spark"], ["privacy", "lock"], ["storage", "folder"], ["record", "mic"],
                ["keys", "bolt"], ["system", "info"]];
   const sections = $derived(ALL.filter(([id]) => id !== "project" && id !== "privacy" || currentProject()));
-  const sec = $derived(sections.some(([id]) => id === app.route.section) ? app.route.section : sections[0][0]);
+  // Скиллы (#/skills) open here too, in the same layout, under their own item.
+  const sec = $derived(app.route.name === "skills" ? "skills"
+    : sections.some(([id]) => id === app.route.section) ? app.route.section : sections[0][0]);
 
   // ── Запись ──
   $effect(() => { if (sec === "record") loadMics(); });
@@ -94,10 +97,10 @@
         <button class="node cat" data-section={id} aria-current={sec === id ? "page" : undefined} onclick={() => go("/settings/" + id)}>
           <Icon name={icon} size={18} /> <span class="trunc">{t("set.cat." + id)}</span></button>
       {/each}
-      <button class="node cat" data-section="skills" onclick={() => go("/skills")}><Icon name="skills" size={18} /> <span class="trunc">{t("nav.skills")}</span></button>
+      <button class="node cat" data-section="skills" aria-current={sec === "skills" ? "page" : undefined} onclick={() => go("/skills")}><Icon name="skills" size={18} /> <span class="trunc">{t("nav.skills")}</span></button>
     </nav>
     <div class="setcards scroll" data-section={sec}>
-      <h1 class="sec-title">{t("set.cat." + sec)}</h1>
+      <h1 class="sec-title">{sec === "skills" ? t("nav.skills") : t("set.cat." + sec)}</h1>
 
       {#if sec === "project" && currentProject()}
         <div class="setcard card-m" id="set-project">
@@ -117,13 +120,16 @@
           </div>
         </div>
         <div class="setcard card-m">
-          <h3>{t("set.project_file")}</h3><p class="d">{t("set.project_file_hint")}</p>
-          <div class="row">
+          <div class="row first">
+            <span class="l"><b>{t("set.project_file")}</b><small>{t("set.project_file_hint")}</small></span>
             <button class="btn" onclick={exportProject}><Icon name="download" size={14} /> {t("set.export_project")}</button>
             <label class="btn"><Icon name="upload" size={14} /> {t("project.import")}
               <input type="file" accept=".zip" class="visually-hidden" onchange={importProject} /></label>
           </div>
         </div>
+
+      {:else if sec === "skills"}
+        <Skills />
 
       {:else if sec === "mcp"}
         <SettingsMcp />
@@ -168,7 +174,7 @@
 
       {:else if sec === "record" && s}
         <div class="setcard card-m">
-          <h3>{t("set.rec.title")}</h3><p class="d">{t("set.rec.d")}</p>
+          <p class="d">{t("set.rec.d")}</p>
           <div class="row first">
             <label class="l" for="set-mic"><b>{t("rec.mic")}</b></label>
             <select class="select w-320" id="set-mic" bind:value={cap.mic}>
@@ -232,18 +238,18 @@
           <div class="row">
             <span class="l"><b>{t("set.sys.data")}</b><small class="mono">{dataDir}</small></span>
             {#if desktop() && dataDir}<button class="btn sm" onclick={() => window.pywebview.api.reveal(dataDir)}><Icon name="folder" size={14} /> {t("set.sto.show")}</button>{/if}
-            <button class="btn sm ghost" onclick={() => go("/settings/storage")}>{t("set.cat.storage")}</button>
           </div>
           <div class="row">
             <span class="l"><b>{t("set.sys.logs")}</b><small class="mono">{logsPath}</small></span>
-            {#if desktop() && logsPath}<button class="btn sm" onclick={() => window.pywebview.api.reveal(logsPath)}><Icon name="doc" size={14} /> {t("set.sys.logs_show")}</button>{/if}
+            {#if desktop() && logsPath}<button class="btn sm" onclick={() => window.pywebview.api.reveal(logsPath)}><Icon name="folder" size={14} /> {t("set.sto.show")}</button>{/if}
           </div>
         </div>
         <div class="setcard card-m">
-          <h3>{t("set.cat.system")}</h3>
+          <h3>{t("set.sys.env")}</h3>
+          <!-- what this computer has: a missing piece is a note (amber), not an error (red is for errors) -->
           {#each env as [name, value, ok] (name)}
             <div class="row"><span class="l"><b>{name}</b></span>
-              <span class="status" class:ok class:danger={!ok}>{value}</span></div>
+              <span class="status" class:ok class:warn={!ok}>{value}</span></div>
           {/each}
         </div>
       {/if}
@@ -255,12 +261,17 @@
   .setnav { padding: 24px 12px; display: flex; flex-direction: column; gap: 2px; border-right: 1px solid var(--outline-2); min-height: 0; overflow-y: auto; }
   .navcap { margin: 0 12px 12px; }
   .setnav .node { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: var(--r-m); border: 0; background: none;
-    color: var(--text-2); font: 500 14px/1 var(--font); cursor: pointer; text-align: left; transition: background var(--d-base), color var(--d-base); }
+    color: var(--text-2); font: 500 14px/1 var(--font); cursor: pointer; text-align: left; }
   .setnav .node:hover { background: var(--hover); color: var(--text); }
   .setnav .node[aria-current="page"] { background: var(--nav-on); color: var(--text); }
-  .setcards { display: grid; gap: 16px; align-content: start; min-height: 0; overflow: auto; padding: 24px var(--gutter) 40px; }
-  .setcards > :global(*) { max-width: 980px; }
-  .sec-title { font: 600 28px/1.2 var(--font); letter-spacing: -.02em; }
+  /* a column, not a grid: a grid row here kept a two-line banner at one line's height and let its text spill out */
+  .setcards { display: flex; flex-direction: column; gap: 16px; min-height: 0; overflow: auto; padding: 24px var(--gutter) 40px; }
+  .setcards > :global(*) { flex: none; }
+  /* settings read as a column: a label and its control stay close; MCP's two columns take more */
+  .setcards > :global(*) { max-width: 760px; }
+  .setcards[data-section="mcp"] > :global(*), .setcards[data-section="models"] > :global(*) { max-width: 1040px; }
+  .setcards[data-section="skills"] > :global(*) { max-width: 1200px; }
+  .sec-title { font: var(--w-semibold) var(--size-large)/var(--lh-large) var(--font); letter-spacing: -.02em; }
   .settings-page :global(.setcard) { padding: 16px 20px; }
   .settings-page :global(.setcard h3) { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
   .settings-page :global(.setcard .d) { color: var(--text-2); font-size: 13px; margin-bottom: 8px; max-width: 72ch; }

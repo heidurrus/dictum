@@ -13,7 +13,8 @@
   import { api } from "../lib/api.js";
   import { adoptRecording, cap, clock, stopRecording, togglePause, transcribeSaved } from "../lib/capture.svelte.js";
   import { createLive } from "../lib/live.svelte.js";
-  import { fmtTime, fmtDate, speakerClass, speakerDisplay } from "../lib/format.js";
+  import { fmtTime, fmtDate, linkParts, speakerClass, speakerDisplay } from "../lib/format.js";
+  import { failureTitle } from "../lib/errors.js";
   import { saveText } from "../lib/save.js";
   import { audioLabel, fmtBytes, saveAudio } from "../lib/audio.js";
   import { app, t, go, loadSources, toast, rememberSource, asrModelFor, projectAsrLang, asrLangs, currentProject } from "../lib/state.svelte.js";
@@ -30,6 +31,7 @@
   let titleEl = $state(null);
   let recapText = $state("");
   let tab = $state("summary");           // the right card: summary | notes
+  let pane = $state("text");             // a narrow window shows one column at a time: text | side
 
   // In-place corrections (PM-25).
   let editSeg = $state(null);            // {idx, text}
@@ -136,6 +138,39 @@
   const BARS = 14;
 
   const speakerOrder = $derived(source ? [...new Set(source.segments.map(s => s.speaker).filter(Boolean))] : []);
+  // The chips: "Вы" first, then by how many lines each said, on one line: as many as fit next to "+N" (six at most),
+  // the rest behind "+N". The widths come from a hidden copy of the whole row.
+  const CHIPS_MAX = 6;
+  let moreOpen = $state(false);
+  let chipsEl = $state(null);
+  let measureEl = $state(null);
+  let fit = $state(CHIPS_MAX);
+  function measureChips() {
+    if (!chipsEl || !measureEl) return;
+    const w = [...measureEl.children].map(c => c.getBoundingClientRect().width);
+    const plus = w.pop(), room = chipsEl.clientWidth, n = w.length, GAP = 8;
+    let k = 0, used = 0;
+    while (k < Math.min(n, CHIPS_MAX)) {
+      const next = used + (k ? GAP : 0) + w[k];
+      const tail = k + 1 < n ? GAP + plus : 0;
+      if (next + tail > room) break;
+      used = next; k++;
+    }
+    fit = Math.max(1, k);
+  }
+  $effect(() => {
+    chipOrder; app.lang; source?.speaker_names;
+    if (!chipsEl) return;
+    const ro = new ResizeObserver(measureChips);
+    ro.observe(chipsEl);
+    requestAnimationFrame(measureChips);
+    return () => ro.disconnect();
+  });
+  const chipOrder = $derived.by(() => {
+    const n = {};
+    for (const s of source?.segments || []) if (s.speaker) n[s.speaker] = (n[s.speaker] || 0) + 1;
+    return [...speakerOrder].sort((a, b) => (b === "BA") - (a === "BA") || n[b] - n[a]);
+  });
   // Two-channel recordings label the sides, not people: "Вы" (the microphone) and "Собеседники".
   const nameOf = (label, given) => speakerDisplay(label, given, t);
   const youCls = label => (label === "BA" ? "you" : "");
@@ -156,6 +191,7 @@
   function showSegment(idx) {
     const seg = source?.segments.find(s => s.idx === idx);
     if (!seg) return;
+    pane = "text";
     flashIdx = idx;
     requestAnimationFrame(() => document.getElementById(`seg-${idx}`)?.scrollIntoView({ block: "center" }));
     if (audio && seg.start != null) audio.currentTime = seg.start;
@@ -165,6 +201,7 @@
   let flashNotes = $state(false);
   function showNotes() {
     tab = "notes";
+    pane = "side";
     flashNotes = true;
     setTimeout(() => {
       const ta = document.querySelector(".side-card textarea, .notes-card textarea");
@@ -252,7 +289,10 @@
       await load();
     } catch (err) { toast(err.message, { kind: "danger" }); }
   }
-  function onDoc(e) { if (naming && !e.target.closest?.(".namepop, .pchip")) renameSpeaker(); }
+  function onDoc(e) {
+    if (naming && !e.target.closest?.(".namepop, .pchip")) renameSpeaker();
+    if (moreOpen && !e.target.closest?.(".morepop, .pmore")) moreOpen = false;
+  }
 
   // Through the shared tracker, so the job shows in the status chip. The ⋯ menu offers both languages (5.0.7).
   async function retranscribe(lang = projectAsrLang(), device = null) {
@@ -267,8 +307,9 @@
   }
 
   const project = $derived(currentProject());
-  const head = $derived(source ? [project?.name, fmtDate(source.created_at, app.lang), source.duration ? fmtTime(source.duration) : "",
-    source.kind === "audio" ? t("kind.audio") : source.kind === "email" || source.kind === "document" ? t("kind." + source.kind) : ""]
+  // The crumb: the project (cut at 240 px), the date, the length, the kind in the list's word for it.
+  const head = $derived(source ? [fmtDate(source.created_at, app.lang), source.duration ? fmtTime(source.duration) : "",
+    source.kind === "audio" ? t("meet.tag.import") : source.kind === "email" || source.kind === "document" ? t("kind." + source.kind) : ""]
     .filter(Boolean).join(" · ") : "");
 
   // The search highlights and counts its hits; Enter / ⇧Enter step through them.
@@ -296,7 +337,7 @@
     requestAnimationFrame(() => document.getElementById(`hit-${hitAt}`)?.scrollIntoView({ block: "center" }));
   }
   function pieces(seg) {
-    if (!needle) return [{ t: seg.text }];
+    if (!needle) return linkParts(seg.text);
     const out = [], low = seg.text.toLowerCase();
     let n = hitBase[seg.idx] || 0, at = 0, i;
     while ((i = low.indexOf(needle, at)) >= 0) {
@@ -358,9 +399,44 @@
 {#snippet liveLine(seg, provisional)}
   <div class="ln" class:provisional id="seg-{seg.idx}">
     <span class="t">{seg.start != null ? fmtTime(seg.start) : ""}</span>
-    <b class={youCls(seg.speaker)}>{seg.speaker ? liveName(seg.speaker) : ""}</b>
-    <span class="tx">{seg.text}</span>
+    <b class={youCls(seg.speaker)} title={seg.speaker ? liveName(seg.speaker) : ""}>{seg.speaker ? liveName(seg.speaker) : ""}</b>
+    <span class="tx">{#each linkParts(seg.text) as part, k (k)}{#if part.href}<a class="ext" href={part.href} target="_blank" rel="noopener">{part.t}</a>{:else}{part.t}{/if}{/each}</span>
   </div>
+{/snippet}
+
+{#snippet paneSwitch(side)}
+  <div class="seg pane-switch" role="tablist">
+    <button role="tab" aria-selected={pane === "text"} onclick={() => (pane = "text")}>{t("meet.tab.transcript")}</button>
+    <button role="tab" aria-selected={pane === "side"} onclick={() => (pane = "side")}>{side}</button>
+  </div>
+{/snippet}
+
+{#snippet chip(label)}
+  {@const name = nameOf(label, source.speaker_names[label])}
+  <span class="pwrap">
+    <button class="btn sm pchip" onclick={() => (naming = naming?.label === label ? null : { label, name: source.speaker_names[label] || "" })}
+            title="{name} · {t('tr.speaker_hint')}" aria-label={t("tr.speaker_rename", { name })} aria-expanded={naming?.label === label}>
+      <i class="d {label === 'BA' ? 'you' : speakerClass(label, speakerOrder)}"></i><span class="trunc">{name}</span></button>
+    {#if naming?.label === label}
+      <div class="menu namepop">
+        <!-- svelte-ignore a11y_autofocus -->
+        <input class="input" bind:value={naming.name} placeholder={t("tr.speaker_name")} autofocus aria-label={t("tr.speaker_name")}
+               onkeydown={e => { if (e.key === "Enter") renameSpeaker(); }} />
+        <p class="hint">{t("tr.speaker_hint")}</p>
+      </div>
+    {/if}
+  </span>
+{/snippet}
+
+{#snippet findBox()}
+  <label class="search find">
+    <Icon name="search" size={14} />
+    <input id="tr-find" type="search" bind:value={find} placeholder={t("mt.find")} aria-label={t("tr.find")} title={t("mt.find_tip")}
+           onkeydown={e => { if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+                             else if (e.key === "Escape") { find = ""; e.currentTarget.blur(); } }} />
+    {#if needle}<span class="mono hits" aria-live="polite">{hitTotal ? t("mt.hits", { i: hitAt + 1, n: hitTotal }) : t("mt.no_hits")}</span>
+    {:else}<span class="kbd">/</span>{/if}
+  </label>
 {/snippet}
 
 {#snippet skeleton(n)}
@@ -382,8 +458,10 @@
     {/if}
 
     <section class="mh" class:live={isLive}>
+      <button class="crumb cap" onclick={() => go("/meetings")} title={t("shell.back", { name: t("nav.meetings") })}>
+        {#if project?.name}<span class="cproj" title={project.name}>{project.name}</span><span class="sep">{" · "}</span>{/if}<span>{head}</span></button>
+      <div class="mh-row">
       <div class="mt-wrap">
-        <button class="crumb cap" onclick={() => go("/meetings")} title={t("shell.back", { name: t("nav.meetings") })}>{head}</button>
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <h1 class="mt-title" contenteditable="true" spellcheck="false" bind:this={titleEl}
             title={t("meet.title_tip")} aria-label={t("tr.edit_title")} onblur={saveTitle} onkeydown={titleKey}></h1>
@@ -420,6 +498,7 @@
           {#if source.audio_url}<TranscribePop onstart={l => retranscribe(l)} />{/if}
         {/if}
       </div>
+      </div>
       {#if showSilence}
         <div class="silence" role="status">
           <span class="sl-text"><Icon name="clock" size={16} /> {t("live.silence_hint", { quiet: mmss(silence), left: mmss(Math.max(0, silenceStop - silence)) })}</span>
@@ -430,7 +509,8 @@
     </section>
 
     {#if isLive}
-      <div class="cols">
+      {@render paneSwitch(t("meet.tab.notes"))}
+      <div class="cols" data-pane={pane}>
         <section class="card tcard" aria-label={t("meet.tab.transcript")}>
           <div class="thead">
             <h2>{t("meet.tab.transcript")}</h2>
@@ -468,30 +548,47 @@
             {#if app.jobs[id]}<span class="mono t2">{Math.round(app.jobs[id].progress || 0)}%{#if app.jobs[id].eta} · {app.jobs[id].eta}{/if}</span>{/if}
           </div>
           {#if app.jobs[id]}<div class="bar"><i style:width={(app.jobs[id].progress || 0) + "%"}></i></div>{/if}
+        {:else if source.status === "recorded" && !source.audio_url}
+          <div class="banner warn fail" role="alert"><Icon name="warn" />
+            <span class="grow"><b>{t("meet.no_audio")}</b><span class="t2 small">{t("meet.no_audio_d")}</span></span></div>
         {:else if source.status === "recorded"}
-          <div class="banner warn"><Icon name="clock" /><span class="grow">{t("meet.raw_kept")}</span></div>
+          <div class="banner warn fail"><Icon name="clock" /><span class="grow">{t("meet.raw_kept")}</span></div>
         {:else if source.status === "failed"}
+          <!-- what went wrong in words; the raw error under Подробности -->
           <div class="banner danger fail" role="alert"><Icon name="warn" />
-            <span class="grow"><b>{t("tr.failed", { error: source.error || "" })}</b><span class="t2 small">{t("meet.err_kept")}</span></span>
-            {#if source.audio_url}
-              <span class="acts"><button class="btn sm primary" onclick={() => retranscribe()}>{t("meet.retry")}</button>
-                <button class="btn sm" onclick={() => retranscribe(projectAsrLang(), "cpu")}>{t("meet.cpu_retry")}</button></span>
-            {/if}
+            <span class="grow"><b>{failureTitle(source.error)}</b><span class="t2 small">{t("meet.err_kept")}</span>
+              {#if source.error}<details class="raw"><summary>{t("meet.details")}</summary><pre class="mono">{source.error}</pre></details>{/if}</span>
           </div>
-          <button class="btn sm ghost logs" onclick={showLogs}><Icon name="doc" size={14} /> {t("set.sys.logs")}</button>
         {/if}
         {#if rough.length}
           <div class="card tcard">
             <p class="rough-note">{t(source.status === "processing" ? "live.kept_processing" : "live.kept_rough")}</p>
             <div class="lines">{#each rough as seg (seg.idx)}{@render liveLine(seg, true)}{/each}</div>
           </div>
+        {:else if source.status === "processing"}
+          {@render skeleton(7)}
         {:else}
-          {@render skeleton(source.status === "failed" ? 5 : 7)}
+          <!-- nothing is loading: no skeleton, the empty state and what one can do -->
+          <div class="card no-text">
+            <p>{t("meet.no_text")}</p>
+            <div class="acts">
+              {#if source.status === "failed" && source.audio_url}
+                <button class="btn primary" onclick={() => retranscribe()}>{t("meet.retry")}</button>
+                <button class="btn" onclick={() => retranscribe(projectAsrLang(), "cpu")}>{t("meet.cpu_retry")}</button>
+              {:else if source.audio_url}
+                <button class="btn primary" onclick={() => retranscribe()}><Icon name="wave" size={16} /> {t("meet.transcribe")}</button>
+              {:else if source.folder && desktop()}
+                <button class="btn" onclick={() => window.pywebview.api.reveal(source.folder)}><Icon name="folder" size={16} /> {t("meet.show_folder")}</button>
+              {/if}
+              {#if source.status === "failed"}<button class="btn ghost logs" class:flush={!source.audio_url} onclick={showLogs}><Icon name="doc" size={16} /> {t("set.sys.logs")}</button>{/if}
+            </div>
+          </div>
         {/if}
       </div>
 
     {:else}
-      <div class="cols">
+      {@render paneSwitch(t("meet.tab.summary"))}
+      <div class="cols" data-pane={pane}>
         <section class="card tcard" aria-label={blockTitle}>
           {#if source.audio_url}
             <div class="player">
@@ -507,37 +604,32 @@
               <span class="up"><PopMenu cls="btn sm" text={String(speed).replace(".", app.lang === "ru" ? "," : ".") + "×"} chevron="" value={speed} ariaLabel={t("tr.speed")} align="right"
                        items={[0.75, 1, 1.25, 1.5, 2].map(v => ({ value: v, label: String(v).replace(".", app.lang === "ru" ? "," : ".") + "×" }))}
                        onpick={v => (speed = v)} /></span>
+              {@render findBox()}
             </div>
           {/if}
+          <!-- participants: the label on its own line, the chips across the card's width ("Вы" first, then who said
+               most), more than six behind "+N"; Find sits in the player's line, or here when there is no audio -->
           <div class="ptools">
+            <div class="phead">
+              {#if speakerOrder.length && !isText}<span class="cap">{t("tr.speakers")}</span>{:else}<h2>{blockTitle}</h2>{/if}
+              {#if !source.audio_url}{@render findBox()}{/if}
+            </div>
             {#if speakerOrder.length && !isText}
-              <span class="cap">{t("tr.speakers")}</span>
-              {#each speakerOrder as label (label)}
-                <span class="pwrap">
-                  <button class="btn sm pchip" onclick={() => (naming = naming?.label === label ? null : { label, name: source.speaker_names[label] || "" })}
-                          title={t("tr.speaker_hint")} aria-label={t("tr.speaker_rename", { name: nameOf(label, source.speaker_names[label]) })} aria-expanded={naming?.label === label}>
-                    <i class="d {label === 'BA' ? 'you' : speakerClass(label, speakerOrder)}"></i>{nameOf(label, source.speaker_names[label])}</button>
-                  {#if naming?.label === label}
-                    <div class="menu namepop">
-                      <!-- svelte-ignore a11y_autofocus -->
-                      <input class="input" bind:value={naming.name} placeholder={t("tr.speaker_name")} autofocus aria-label={t("tr.speaker_name")}
-                             onkeydown={e => { if (e.key === "Enter") renameSpeaker(); }} />
-                      <p class="hint">{t("tr.speaker_hint")}</p>
-                    </div>
-                  {/if}
+              <div class="chips" bind:this={chipsEl}>
+                {#each chipOrder.slice(0, fit) as label (label)}{@render chip(label)}{/each}
+                {#if chipOrder.length > fit}
+                  <span class="pwrap">
+                    <button class="btn sm pmore" onclick={() => (moreOpen = !moreOpen)} aria-expanded={moreOpen}
+                            title={t("tr.more_speakers", { n: chipOrder.length - fit })}>+{chipOrder.length - fit}</button>
+                    {#if moreOpen}<div class="menu morepop">{#each chipOrder.slice(fit) as label (label)}{@render chip(label)}{/each}</div>{/if}
+                  </span>
+                {/if}
+                <span class="chips measure" bind:this={measureEl} aria-hidden="true">
+                  {#each chipOrder as label (label)}<span class="btn sm pchip-m"><i class="d"></i><span class="trunc">{nameOf(label, source.speaker_names[label])}</span></span>{/each}
+                  <span class="btn sm pmore-m">+{chipOrder.length}</span>
                 </span>
-              {/each}
-            {:else}
-              <h2>{blockTitle}</h2>
+              </div>
             {/if}
-            <label class="search find">
-              <Icon name="search" size={14} />
-              <input id="tr-find" type="search" bind:value={find} placeholder={t("mt.find")} aria-label={t("tr.find")} title={t("mt.find_tip")}
-                     onkeydown={e => { if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
-                                       else if (e.key === "Escape") { find = ""; e.currentTarget.blur(); } }} />
-              {#if needle}<span class="mono hits" aria-live="polite">{hitTotal ? t("mt.hits", { i: hitAt + 1, n: hitTotal }) : t("mt.no_hits")}</span>
-              {:else}<span class="kbd">/</span>{/if}
-            </label>
           </div>
 
           <div class="lines scroll">
@@ -555,7 +647,7 @@
                     <button class="t" disabled={!source.audio_url} onclick={e => { e.stopPropagation(); seek(seg.start); }}
                             title={source.audio_url ? t("tr.play_from") : ""}>{fmtTime(seg.start)}</button>
                   {:else}<span class="t"></span>{/if}
-                  {#if !isText}<b class={youCls(seg.speaker)}>{seg.speaker ? speakerDisplay(seg.speaker, seg.speaker_name, t) : ""}</b>{/if}
+                  {#if !isText}<b class={youCls(seg.speaker)} title={seg.speaker ? speakerDisplay(seg.speaker, seg.speaker_name, t) : ""}>{seg.speaker ? speakerDisplay(seg.speaker, seg.speaker_name, t) : ""}</b>{/if}
                   <div class="tx">
                     {#if editSeg?.idx === seg.idx}
                       <!-- svelte-ignore a11y_autofocus -->
@@ -569,7 +661,7 @@
                         <span class="hint">{t("tr.correct_note")}</span>
                       </div>
                     {:else}
-                      {#each pieces(seg) as part, k (k)}{#if part.h != null}<mark class="hit" class:cur={part.h === hitAt} id="hit-{part.h}">{part.t}</mark>{:else}{part.t}{/if}{/each}{#if seg.corrected} <span class="badge" title={t("tr.corrected_hint")}>{t("tr.corrected")}</span>{/if}
+                      {#each pieces(seg) as part, k (k)}{#if part.h != null}<mark class="hit" class:cur={part.h === hitAt} id="hit-{part.h}">{part.t}</mark>{:else if part.href}<a class="ext" href={part.href} target="_blank" rel="noopener" onclick={e => e.stopPropagation()}>{part.t}</a>{:else}{part.t}{/if}{/each}{#if seg.corrected} <span class="badge" title={t("tr.corrected_hint")}>{t("tr.corrected")}</span>{/if}
                     {/if}
                   </div>
                 </div>
@@ -588,8 +680,8 @@
               <Recap {source} auto={autoSummarize} onref={showTime} onchange={load} bind:shown={recapText} />
               {#if recapText}
                 <div class="sum-acts">
-                  <button class="btn primary" onclick={copySummaryAsEmail}><Icon name={summaryCopied ? "check" : "mail"} size={16} /> {summaryCopied ? t("tr.copied") : t("tr.recap")}</button>
-                  <button class="btn" onclick={() => saveText(`${source.title}.txt`, recapText)}>{t("tr.save_txt")}</button>
+                  <button class="btn sm" onclick={copySummaryAsEmail} title={t("tr.recap")}><Icon name={summaryCopied ? "check" : "mail"} size={14} /> {summaryCopied ? t("tr.copied") : t("rc.as_mail")}</button>
+                  <button class="btn sm" onclick={() => saveText(`${source.title}.txt`, recapText)} title={t("tr.save_txt")}><Icon name="download" size={14} /> .txt</button>
                 </div>
               {/if}
             {:else}
@@ -610,10 +702,18 @@
   .card { background: var(--surface); border: 1px solid var(--field-line); border-radius: var(--r-l); min-width: 0; }
 
   /* the head */
-  .mh { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; padding: 24px var(--gutter) 16px; flex: none; }
-  .mh.live { align-items: center; border-bottom: 1px solid var(--outline-2); padding-bottom: 24px; margin-bottom: 20px; }
+  /* the head: the crumb, then the title and the actions on one line, centred on each other */
+  .mh { display: flex; flex-direction: column; gap: 16px; padding: 24px var(--gutter) 16px; flex: none; }
+  .mh.live { border-bottom: 1px solid var(--outline-2); padding-bottom: 24px; margin-bottom: 20px; }
+  /* the actions stand by the title's first line, however many lines it takes */
+  .mh-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; }
+  .mh-row > .mh-acts { margin-top: -3px; }
+  .mh.live .mh-row { align-items: center; } .mh.live .mh-row > .mh-acts { margin-top: 0; }
   .mt-wrap { min-width: 0; flex: 1 1 320px; }
-  .crumb { border: 0; background: none; padding: 0; margin: 0 0 8px; cursor: pointer; text-align: left; display: block; }
+  .crumb { border: 0; background: none; padding: 0; margin: 0 0 -8px; cursor: pointer; text-align: left; align-self: flex-start;
+    display: flex; align-items: baseline; max-width: 100%; white-space: nowrap; }
+  .cproj { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+  .crumb .sep { white-space: pre; }
   .crumb:hover { color: var(--text-2); }
   .mt-title { font: 600 24px/1.25 var(--font); letter-spacing: -.01em; outline: none; border-radius: var(--r-s); cursor: text; word-break: break-word; }
   .mt-title:focus { box-shadow: 0 0 0 1px var(--field-focus); padding: 0 4px; }
@@ -648,15 +748,23 @@
   .keep { background: none; border-color: #5A4A1A; color: #FBD56B; }
   .keep:hover:not(:disabled) { background: #2A2110; border-color: #7A6424; color: #FBD56B; }
 
-  /* the columns */
-  .cols { flex: 1; display: flex; flex-wrap: wrap; gap: 20px; padding: 0 var(--gutter) var(--gutter); min-height: 0; align-items: stretch; }
-  .tcard { flex: 999 1 560px; min-width: 0; padding: 16px 12px; display: flex; flex-direction: column; gap: 12px; min-height: 420px; }
-  .side-col { flex: 1 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+  /* the columns: the recap and the notes stay on the right, each column scrolls on its own; a narrow window
+     shows one of them at a time (the switch above), never the recap under a long transcript */
+  .cols { flex: 1; display: flex; gap: 20px; padding: 0 var(--gutter) var(--gutter); min-height: 0; align-items: stretch; }
+  .tcard { flex: 1 1 480px; min-width: 0; padding: 16px 12px; display: flex; flex-direction: column; gap: 12px; min-height: 420px; }
+  .side-col { flex: 0 1 360px; min-width: 300px; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
+  .pane-switch { display: none; }
+  @media (max-width: 1280px) { .side-col { flex-basis: 320px; min-width: 280px; } }
+  @media (max-width: 1060px) {
+    .pane-switch { display: inline-flex; align-self: flex-start; margin: 0 var(--gutter) 12px; flex: none; }
+    .cols[data-pane="text"] .side-col, .cols[data-pane="side"] .tcard { display: none; }
+    .side-col { flex: 1 1 auto; min-width: 0; }
+  }
   .thead { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 0 12px 8px; }
   .thead h2, .ptools h2 { font-size: 16px; font-weight: 600; }
   .legend { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13px; }
   .d { width: 8px; height: 8px; border-radius: 50%; background: var(--text); flex: none; display: inline-block; }
-  .d.you { background: var(--danger); }
+  .d.you { background: none; box-shadow: inset 0 0 0 2px var(--text); }      /* red is for recording and errors only */
   .lines { display: flex; flex-direction: column; min-height: 0; flex: 1; }
   .ln { display: grid; grid-template-columns: 48px 112px minmax(0, 1fr); gap: 12px; padding: 8px 12px; border-radius: var(--r-m);
     font-size: 15px; line-height: 1.6; transition: background var(--d-base); scroll-margin: 80px 0; }
@@ -666,8 +774,8 @@
   .ln .t:hover:not(:disabled) { color: var(--text); }
   .ln .t:disabled { cursor: default; }
   .ln b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ln b.you { color: var(--danger); }
-  .ln .tx { min-width: 0; text-wrap: pretty; }
+  .ln b.you { color: var(--text); font-weight: 600; }
+  .ln .tx { min-width: 0; text-wrap: pretty; overflow-wrap: anywhere; }
   .ln.provisional .tx { color: var(--text-3); }
   .lines .ln.provisional:last-child .tx::after { content: ""; display: inline-block; width: 8px; height: 17px; background: var(--text);
     margin-left: 3px; vertical-align: -3px; animation: blinkstep 1s steps(2) infinite; }
@@ -686,7 +794,7 @@
   /* the player */
   .player { display: flex; align-items: center; gap: 16px; padding: 0 12px; }
   .play { width: 40px; height: 40px; padding: 0; border-radius: 50%; }
-  .wave { flex: 1; min-width: 160px; display: flex; align-items: center; gap: 3px; height: 32px; position: relative; cursor: pointer; }
+  .wave { flex: 1; min-width: 100px; display: flex; align-items: center; gap: 3px; height: 32px; position: relative; cursor: pointer; }
   .wave i { flex: 1; border-radius: 2px; background: #3A3A3F; transition: background var(--d-fast); }
   .wave i.on { background: var(--text); }
   .wave .head { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--rec); transform: translateX(-1px); }
@@ -694,12 +802,20 @@
   .time { font-size: 13px; white-space: nowrap; }
   .up :global(.menu) { min-width: 110px; }
 
-  .ptools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 12px 12px; border-bottom: 1px solid var(--outline-2); }
-  .ptools .cap { margin-right: 4px; }
+  /* participants: the label, the chips wrapping under the first chip, Find on the right of the first line */
+  .ptools { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 12px; margin: 0 12px; border-bottom: 1px solid var(--outline-2); }
+  .phead { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; }
+  .chips { display: flex; flex-wrap: nowrap; gap: 8px; min-width: 0; position: relative; }
+  .chips.measure { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; width: max-content; }
+  .pchip, .pchip-m { max-width: 200px; gap: 8px; }
+  .pchip .trunc, .pchip-m .trunc { min-width: 0; }
+  .morepop { top: calc(100% + 6px); left: 0; padding: 8px; display: flex; flex-wrap: wrap; gap: 8px; width: 280px; overflow: visible; max-height: none; }
+  .morepop .pwrap { max-width: 100%; }
+  .player .find { width: 160px; flex: none; }
   .pwrap { position: relative; }
   .pchip { gap: 8px; }
   .namepop { top: calc(100% + 6px); left: 0; width: 260px; padding: 10px; display: grid; gap: 8px; }
-  .find { margin-left: auto; height: 32px; padding: 0 8px; width: 220px; max-width: 100%; }
+  .find { height: 32px; padding: 0 8px; width: 200px; max-width: 100%; }
   .find input { font-size: 13px; }
   .hits { font-size: 11px; white-space: nowrap; color: var(--text-2); }
 
@@ -717,15 +833,21 @@
   .prog-card { display: flex; align-items: center; gap: 16px; padding: 16px 20px; }
   .prog-card b { display: block; font-weight: 500; }
   .fail { align-items: flex-start; padding: 16px; }
+  .fail > :global(svg) { margin-top: 2px; }                     /* by the first line, not the middle */
+  .raw { margin-top: 8px; }
+  .raw summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
+  .raw pre { margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .no-text { padding: 20px; display: grid; gap: 12px; justify-items: start; }
+  .no-text p { color: var(--text-2); }
+  .no-text .acts { display: flex; gap: 8px; flex-wrap: wrap; }
   .fail b { display: block; font-weight: 500; color: var(--text); margin-bottom: 4px; }
-  .fail .acts { display: flex; gap: 8px; flex-wrap: wrap; }
-  .logs { align-self: flex-start; margin-top: -8px; }
+
   .skel { padding: 24px; display: flex; flex-direction: column; gap: 12px; }
   .skel i { display: block; height: 12px; border-radius: var(--r-xs); background: var(--selected); }
 
   @media (max-width: 760px) {
-    .mh { padding: 16px; } .cols, .pad { padding: 0 16px 16px; }
+    .mh { padding: 16px; } .cols, .pad { padding: 0 16px 16px; } .pane-switch { margin: 0 16px 12px; }
     .ln { grid-template-columns: 44px minmax(0, 1fr); } .ln b { grid-column: 2; } .ln .tx { grid-column: 2; }
-    .find { margin-left: 0; width: 100%; }
+    .ptools { grid-template-columns: minmax(0, 1fr); } .find { width: 100%; }
   }
 </style>

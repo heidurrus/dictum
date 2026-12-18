@@ -4,15 +4,19 @@
   // inbox (filters, search, Сегодня / Вчера / Раньше, tick, delete with undo). The inbox ignores the current project.
   import Icon from "../components/Icon.svelte";
   import PopMenu from "../components/PopMenu.svelte";
+  import Keys from "../components/Keys.svelte";
   import { api } from "../lib/api.js";
-  import { comboLabel, comboParts, DEFAULT_HOTKEYS } from "../lib/hotkeys.js";
+  import { comboLabel, DEFAULT_HOTKEYS } from "../lib/hotkeys.js";
+  import { fmtDate } from "../lib/format.js";
   import { app, t, go, toast } from "../lib/state.svelte.js";
   import { wh, toggleWhisper, startWhisper, cancelWhisper, saveWhisper } from "../lib/whisper.svelte.js";
 
-  const KINDS = { task: "check", note: "pencil", remind: "bell", idea: "bolt" };
-  const FILTERS = ["all", "open", "task", "note", "remind"];
+  const KINDS = { task: "check", note: "pencil", remind: "bell", idea: "bulb" };
+  // The inbox filter is two controls: the kind, and "only open" (tasks and reminders not done yet).
+  const FILTERS = ["all", "task", "remind", "note", "idea"];
 
   let filter = $state("all");
+  let onlyOpen = $state(false);
   let q = $state("");
   let items = $state([]);
   let open = $state(0);
@@ -22,7 +26,7 @@
   let saving = $state(false);
 
   const key = $derived(comboLabel(app.settings?.hotkeys?.whisper || DEFAULT_HOTKEYS.whisper));
-  const keyCaps = $derived(comboParts(app.settings?.hotkeys?.whisper || DEFAULT_HOTKEYS.whisper));
+  const combo = $derived(app.settings?.hotkeys?.whisper || DEFAULT_HOTKEYS.whisper);
   // macOS desktop: ⌥Space works from any window when core/hotkeys.py registered it, or another app holds it.
   let globalKey = $state("off");
   api("/api/hotkeys/status").then(s => (globalKey = s.whisper)).catch(() => {});
@@ -103,20 +107,26 @@
   }
 
   // ── the inbox ──────────────────────────────────────────────────────────────
-  const groups = $derived.by(() => {
-    const today = dayStart(0), yesterday = dayStart(-1);
-    const out = [{ key: "today", items: [] }, { key: "yesterday", items: [] }, { key: "earlier", items: [] }];
-    for (const w of items) out[w.created_at >= today ? 0 : w.created_at >= yesterday ? 1 : 2].items.push(w);
-    return out.filter(g => g.items.length);
-  });
+  // Grouped by when it is due, soonest first: overdue, today, tomorrow, later; then what has no due time (newest first).
   const checkable = w => w.kind === "task" || w.kind === "remind";
+  const groups = $derived.by(() => {
+    const today = dayStart(0), tomorrow = dayStart(1), after = dayStart(2);
+    const keys = ["overdue", "today", "tomorrow", "later", "past", "nodue"];
+    const out = Object.fromEntries(keys.map(k => [k, []]));
+    for (const w of items) {
+      if (onlyOpen && (!checkable(w) || w.done)) continue;
+      const d = w.due_at;
+      out[d == null ? "nodue" : d < today ? (w.done ? "past" : "overdue") : d < tomorrow ? "today" : d < after ? "tomorrow" : "later"].push(w);
+    }
+    for (const k of keys) out[k].sort(k === "nodue" ? (a, b) => b.created_at - a.created_at : k === "past" ? (a, b) => b.due_at - a.due_at : (a, b) => a.due_at - b.due_at);
+    return keys.map(key => ({ key, items: out[key] })).filter(g => g.items.length);
+  });
 
   async function tick(w) {
     try {
       const body = await api(`/api/whispers/${w.id}`, { method: "PATCH", body: { done: !w.done } });
       open = body.open;
-      if (filter === "open" && body.done) items = items.filter(x => x.id !== w.id);
-      else items = items.map(x => (x.id === w.id ? { ...x, ...body } : x));
+      items = items.map(x => (x.id === w.id ? { ...x, ...body } : x));
     } catch (err) { toast(err.message, { kind: "danger" }); }
   }
 
@@ -147,11 +157,11 @@
     <section class="wleft" aria-label={t("nav.whisper")} id="t-whisper">
       <div class="voice">
         <div class="keys">
-          {#each keyCaps as k, i (i)}{#if i}<span class="t3">+</span>{/if}<span class="mono keycap">{k}</span>{/each}
+          <Keys {combo} />
           <span class="keys-hint">{globalKey === "taken" ? t("wh.keys_taken", { key }) : t(globalKey === "ok" ? "wh.keys_hint" : "wh.keys_hint_local")}</span>
         </div>
         {#if wh.state === "idle"}
-          <p class="said-big t2">{t("wh.idle_title")}</p>
+          <p class="said-big">{t("wh.idle_title")}</p>
           <p class="t3 small">{t("wh.idle_hint")}</p>
           <button class="btn primary speak" onclick={toggleWhisper}><Icon name="mic" size={16} /> {t("wh.start")}</button>
         {:else if wh.state === "listening" || wh.state === "processing"}
@@ -165,6 +175,7 @@
           <p class="said-big">«{wh.result?.transcript}»</p>
           {@render bars(18, true)}
         {/if}
+        <p class="t3 small notify">{t("wh.notify_hint")}</p>
       </div>
 
       {#if wh.state === "result"}
@@ -209,30 +220,32 @@
         </div>
         <p class="t3 small">{t("wh.privacy")}</p>
       {/if}
-      <p class="t3 small">{t("wh.notify_hint")}</p>
     </section>
 
     <section class="card winbox" aria-label={t("wh.inbox")}>
       <div class="ib-head"><h2>{t("wh.inbox")}</h2><span class="t2 small">{t("wh.open_n", { n: open })}</span></div>
-      <div class="seg" role="tablist" aria-label={t("wh.filter")}>
-        {#each FILTERS as f (f)}
-          <button role="tab" aria-selected={filter === f} onclick={() => (filter = f)}>{t("wh.f." + f)}</button>
-        {/each}
+      <div class="ib-filters">
+        <div class="seg" role="tablist" aria-label={t("wh.filter")}>
+          {#each FILTERS as f (f)}
+            <button role="tab" aria-selected={filter === f} onclick={() => (filter = f)}>{t("wh.f." + f)}</button>
+          {/each}
+        </div>
+        <label class="check only-open"><input type="checkbox" bind:checked={onlyOpen} /> {t("wh.only_open")}</label>
       </div>
       <label class="search"><Icon name="search" size={14} />
         <input type="search" bind:value={q} placeholder={t("wh.search")} aria-label={t("wh.search")} /></label>
       <div class="list">
         {#each groups as g (g.key)}
-          <p class="cap wsec">{t("wh." + g.key)}</p>
+          <p class="cap wsec">{t("wh.g." + g.key)}</p>
           {#each g.items as w (w.id)}
             <div class="witem" class:done={w.done}>
               {#if checkable(w)}
                 <input type="checkbox" checked={w.done} onchange={() => tick(w)} aria-label={t("wh.done_label")} />
-              {:else}<span class="nocb"></span>{/if}
+              {:else}<span class="kicon" title={t("wh.kind." + w.kind)}><Icon name={KINDS[w.kind] || "pencil"} size={16} /></span>{/if}
               <span class="body"><span class="tx">{w.title}</span>
                 <span class="m">{[t("wh.kind." + w.kind), w.done ? t("wh.done_label").toLowerCase() : w.project_name || t("wh.project_none").toLowerCase()].join(" · ")}</span></span>
               <span class="right">
-                {#if w.due_at != null}<span class="due" class:soon={!w.done && w.due_at < dayStart(1)}>{fmtDue(w.due_at)}</span>{/if}
+                {#if w.due_at != null}<span class="due mono" class:soon={!w.done && w.due_at < dayStart(1)}>{fmtDate(w.due_at, app.lang)}</span>{/if}
                 <button class="btn ghost icon sm del" onclick={() => remove(w)} aria-label={t("wh.delete")} title={t("wh.delete")}><Icon name="trash" size={14} /></button>
               </span>
             </div>
@@ -254,9 +267,8 @@
   .voice { border-radius: var(--r-l); border: 1px solid var(--field-line); padding: 20px; display: flex; flex-direction: column; gap: 16px;
     background-color: #050506; background-image: radial-gradient(rgba(237,237,234,.06) 1px, transparent 1.5px); background-size: 5px 5px; }
   .keys { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .keycap { font-size: 16px; line-height: 1; padding: 12px 16px; border: 1px solid #3A3A3F; border-radius: var(--r-m); background: var(--head-row);
-    box-shadow: 0 3px 0 var(--field-line); }
-  .keys-hint { margin-left: 8px; color: var(--text-2); font-size: 13px; max-width: 32ch; }
+  .keys-hint { flex: 1 1 240px; min-width: 0; margin-left: 8px; color: var(--text-3); font-size: 13px; }
+  .notify { padding-top: 12px; border-top: 1px solid var(--outline-2); }
   .said-big { font-size: 18px; line-height: 1.5; word-break: break-word; }
   .cursor { display: inline-block; width: 8px; height: 18px; background: var(--text); margin-left: 3px; vertical-align: -3px; animation: blink 1s steps(2) infinite; }
   .speak { align-self: flex-start; }
@@ -286,13 +298,18 @@
   .wsec { margin-top: 8px; }
   .witem { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--outline-2); align-items: start; }
   .witem input[type="checkbox"] { margin-top: 4px; }
-  .nocb { width: 16px; }
+  .kicon { width: 20px; display: flex; justify-content: center; padding-top: 4px; color: var(--text-3); }
   .body { min-width: 0; }
   .tx { display: block; font-size: 15px; line-height: 24px; word-break: break-word; }
   .witem.done .tx { color: var(--text-3); text-decoration: line-through; }
   .m { font-size: 12px; color: var(--text-3); }
-  .right { display: flex; align-items: center; gap: 4px; }
+  /* the due time stands on the card's right edge; the delete button covers it on hover */
+  .right { position: relative; display: flex; align-items: center; justify-content: flex-end; min-height: 24px; }
   .due { font-size: 12px; line-height: 24px; color: var(--text-2); white-space: nowrap; }
+  .del { position: absolute; right: 0; top: -4px; background: var(--surface); }
+  .witem:hover .due { visibility: hidden; }
+  .ib-filters { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .only-open { font-size: 13px; color: var(--text-2); min-height: 0; }
   .due.soon { color: var(--danger); }
   .del { opacity: 0; }
   .witem:hover .del, .del:focus-visible { opacity: 1; }

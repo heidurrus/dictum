@@ -17,7 +17,7 @@
 
   const hk = $derived({ ...DEFAULT_HOTKEYS, ...(app.settings?.hotkeys || {}) });
   const screens = $derived([
-    { icon: "sources", label: t("nav.meetings"), keys: [comboLabel(hk.nav1)], run: () => go("/meetings") },
+    { icon: "meet", label: t("nav.meetings"), keys: [comboLabel(hk.nav1)], run: () => go("/meetings") },
     { icon: "mic", label: t("nav.whisper"), keys: [comboLabel(hk.nav2)], run: () => go("/whisper") },
     { icon: "gear", label: t("nav.settings"), keys: [comboLabel(hk.nav3)], run: () => go("/settings") },
     { icon: "spark", label: t("set.cat.mcp"), run: () => go("/settings/mcp") },
@@ -35,9 +35,9 @@
     const push = (title, items) => { if (items.length) out.push({ title, items }); };
     push(t("cmd.g.go"), screens.filter(s => hit(s.label)));
     push(t("nav.meetings"), app.sources.filter(s => hit(s.title)).slice(0, q ? 8 : 4)
-      .map(s => ({ icon: s.kind === "audio" ? "wave" : "file", label: s.title, run: () => go(`/source/${s.id}`) })));
+      .map(s => ({ icon: { recording: "mic", import: "upload" }[s.tags] || "doc", label: s.title, run: () => go(`/source/${s.id}`) })));
     push(t("cmd.g.project"), app.projects.filter(p => p.id !== app.currentProjectId && hit(p.name)).slice(0, q ? 8 : 3)
-      .map(p => ({ icon: "cube", label: p.name, run: () => switchProject(p.id) })));
+      .map(p => ({ icon: "folder", label: p.name, run: () => switchProject(p.id) })));
     push(t("cmd.g.commands"), commands.filter(c => hit(c.label)));
     return out;
   });

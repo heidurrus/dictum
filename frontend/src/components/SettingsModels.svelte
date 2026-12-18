@@ -4,7 +4,7 @@
   import Icon from "./Icon.svelte";
   import AsrOptions from "./AsrOptions.svelte";
   import { api } from "../lib/api.js";
-  import { app, t, toast, noteAsrModels } from "../lib/state.svelte.js";
+  import { app, t, toast, noteAsrModels, asrModelFor, projectAsrLang } from "../lib/state.svelte.js";
 
   let { s, save } = $props();
 
@@ -55,6 +55,8 @@
 
   // ── speech ──
   const asrDl = $derived(busy(asr?.download) ? asr.download : null);
+  // Two models can be installed; the one the current project's language uses is the active one.
+  const activeAsr = $derived(asrModelFor(projectAsrLang()));
   async function asrDownload(id) {
     try { asr = await api(`/api/asr/models/${id}/download`, { method: "POST" }); asrLast = asr.download?.status; loadAsr(); }
     catch (err) { toast(err.message, { kind: "danger" }); }
@@ -103,9 +105,9 @@
   ] : []);
 </script>
 
-{#snippet hfCard()}
-  <div class="card mcard hf" id="set-hf">
-    <h2>{t("set.m.diar")}</h2>
+<!-- the Hugging Face token sits under the speaker-separation switch it serves (one place for the feature) -->
+{#snippet hfFields()}
+  <div class="hf" id="set-hf">
     <div class="fieldset">
       <label class="lab" for="hf">{t("set.hf_token")}</label>
       <div class="input-row">
@@ -120,10 +122,10 @@
     <div class="hint hf-note">
       {t("set.hf_note")}
       <ul>
-        <li><a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a></li>
-        <li><a href="https://huggingface.co/pyannote/segmentation-3.0" target="_blank" rel="noopener">pyannote/segmentation-3.0</a></li>
-        <li><a href="https://huggingface.co/pyannote/speaker-diarization-3.1" target="_blank" rel="noopener">pyannote/speaker-diarization-3.1</a></li>
-        <li><a href="https://huggingface.co/pyannote/speaker-diarization-community-1" target="_blank" rel="noopener">pyannote/speaker-diarization-community-1</a></li>
+        <li><a class="ext" href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a></li>
+        <li><a class="ext" href="https://huggingface.co/pyannote/segmentation-3.0" target="_blank" rel="noopener">pyannote/segmentation-3.0</a></li>
+        <li><a class="ext" href="https://huggingface.co/pyannote/speaker-diarization-3.1" target="_blank" rel="noopener">pyannote/speaker-diarization-3.1</a></li>
+        <li><a class="ext" href="https://huggingface.co/pyannote/speaker-diarization-community-1" target="_blank" rel="noopener">pyannote/speaker-diarization-community-1</a></li>
       </ul>
       {t("set.m.hf_after")}
     </div>
@@ -135,15 +137,13 @@
     <span class="mono">{d.status === "verifying" ? t("llm.verifying") : t("set.m.downloading", { p: Math.round(100 * d.done / Math.max(d.total, 1)), done: fmt(d.done), total: fmt(d.total) })}</span></span>
 {/snippet}
 
-<div class="mhead">
-  {#if machineLine}<p class="t2">{machineLine}</p>{:else}<span></span>{/if}
-  <div class="prov">
-    <span class="cap">{t("set.provider")}</span>
-    <div class="seg provider" role="group" aria-label={t("set.provider")}>
-      {#each ["local", "claude"] as p (p)}
-        <button aria-pressed={s.llm_provider === p} onclick={() => save({ llm_provider: p })}>{t("set.provider." + p + "_d")}</button>
-      {/each}
-    </div>
+{#if machineLine}<p class="t2 msub">{machineLine}</p>{/if}
+<div class="card mcard prov">
+  <h2>{t("set.provider")}</h2>
+  <div class="seg provider" role="group" aria-label={t("set.provider")}>
+    {#each ["local", "claude"] as p (p)}
+      <button aria-pressed={s.llm_provider === p} onclick={() => save({ llm_provider: p })}>{t("set.provider." + p + "_d")}</button>
+    {/each}
   </div>
 </div>
 
@@ -159,7 +159,7 @@
             <input id="akey" type={showKey ? "text" : "password"} bind:value={keyDraft} autocomplete="off"
                    placeholder={s.anthropic_key_set ? t("set.key_saved_placeholder") : "sk-ant-…"} /></label>
           <button class="btn" onclick={() => (showKey = !showKey)}>{showKey ? t("set.hide") : t("set.show")}</button>
-          <button class="btn primary" onclick={saveKey} disabled={!keyDraft.trim()}>{t("set.save")}</button>
+          <button class="btn" class:primary={!!keyDraft.trim()} onclick={saveKey} disabled={!keyDraft.trim()}>{t("set.save")}</button>
         </div>
         <span class="status" class:ok={s.anthropic_key_set} class:danger={!s.anthropic_key_set}>{s.anthropic_key_set ? t("set.m.key_local") : t("set.key_unset")}</span>
       </div>
@@ -176,7 +176,6 @@
       </div>
       <p class="hint">{t("set.claude_note")}</p>
     </div>
-    {@render hfCard()}
   </div>
 {/if}
 
@@ -188,18 +187,19 @@
         <div class="card mod asr-card" class:on={m.installed} data-model={m.id}>
           <div class="mtop"><b>{m.label}</b>
             {#if asrDl && asrDl.model === m.id}<button class="btn sm" onclick={asrCancel}>{t("at.cancel")}</button>
-            {:else if m.installed}<span class="badge act">{t("set.m.active")}</span>
+            {:else if m.installed}<span class="badge act" class:dim={m.id !== activeAsr}>{t(m.id === activeAsr ? "set.m.active" : "set.m.installed")}</span>
             {:else}<button class="btn sm" disabled={!!asrDl} onclick={() => asrDownload(m.id)}>{t("asr.install")}</button>{/if}
           </div>
           <span class="t2 small">{t("asr.m." + m.id)}</span>
           {#if asrDl && asrDl.model === m.id}{@render dlLine(asrDl, mb)}
-          {:else}<span class="mono t2 sz">{mb(m.size)}{#if m.installed && asr.models.filter(x => x.installed).length > 1} · <button class="lnk" onclick={() => asrRemove(m)}>{t("llm.remove")}</button>{/if}</span>{/if}
+          {:else}<span class="sz-row"><span class="mono t2 sz">{mb(m.size)}</span>
+            {#if m.installed && asr.models.filter(x => x.installed).length > 1}<button class="btn sm ghost danger flush-r" onclick={() => asrRemove(m)}><Icon name="trash" size={14} /> {t("llm.remove")}</button>{/if}</span>{/if}
         </div>
       {/each}
     </div>
     <p class="hint">{t("asr.note")}</p>
   {/if}
-  <div class="card mcard"><AsrOptions /></div>
+  <div class="card mcard"><AsrOptions />{@render hfFields()}</div>
 </section>
 
 <section class="msec" id="set-llm">
@@ -210,20 +210,23 @@
       <div class="grid g240">
         {#each llm.models as m (m.id)}
           {@const on = s.llm_provider === "local" && activeLocal?.id === m.id}
-          {@const fill = ramGb ? Math.max(1, Math.min(8, Math.round(8 * m.min_ram_gb / ramGb))) : 0}
+          <!-- the memory bar: how much of this Mac the model takes; one that needs more than there is ends in red -->
+          {@const share = ramGb ? m.min_ram_gb / ramGb : 0}
+          {@const fill = share ? Math.max(1, Math.min(8, Math.round(8 * share))) : 0}
+          {@const notes = [m.speed ? t("set.m.speed." + m.speed) : "", !m.fits ? t("set.m.no_ram") : ""].filter(Boolean).join(" · ")}
           <div class="card mod llm-card" class:on class:dim={!m.fits} data-model={m.id}>
-            <div class="mtop"><b>{m.label}</b>
-              {#if llmDl && llmDl.model === m.id}<button class="btn sm" onclick={llmCancel}>{t("at.cancel")}</button>
-              {:else if on}<span class="badge act">{t("set.m.active")}</span>
-              {:else if m.installed}<button class="btn sm" onclick={() => save({ llm_provider: "local", local_model: m.id })}>{t("set.m.use")}</button>
-              {:else}<button class="btn sm" disabled={!!llmDl || !m.fits} onclick={() => llmDownload(m.id)}>{t("llm.download", { size: gb(m.size) })}</button>{/if}
-            </div>
-            <span class="t2 small">{#if m.recommended}<span class="rec-tag">{t("set.m.recommended")} · </span>{/if}{[m.speed ? t("set.m.speed." + m.speed) : "", !m.fits ? t("set.m.no_ram") : ""].filter(Boolean).join(" · ")}</span>
+            <div class="mtop"><b class="trunc" title={m.label}>{m.label}</b>{#if on}<span class="badge act">{t("set.m.active")}</span>{/if}</div>
+            <span class="t2 small">{#if m.recommended}<span class="rec-tag">{t("set.m.recommended")}</span>{#if notes}{" · "}{/if}{/if}{notes}</span>
             {#if llmDl && llmDl.model === m.id}{@render dlLine(llmDl, n => gb(n) + " " + t("llm.gb"))}
-            {:else}
-              {#if fill}<span class="ram" aria-hidden="true">{#each Array(8) as _, i (i)}<i class:f={i < fill}></i>{/each}</span>{/if}
-              <span class="mono t2 sz">{t("set.m.needs", { n: m.min_ram_gb })} · {gb(m.size)} {t("llm.gb")}{#if m.installed && !on} · <button class="lnk" onclick={() => llmRemove(m)}>{t("llm.remove")}</button>{/if}</span>
-            {/if}
+            {:else if fill}<span class="ram" aria-hidden="true">{#each Array(8) as _, i (i)}<i class:f={i < fill} class:over={share > 1 && i === 7}></i>{/each}</span>
+            {:else}<span></span>{/if}
+            <span class="mono t2 sz">{share > 1 ? t("set.m.ram_x", { x: (Math.round(share * 10) / 10).toLocaleString(app.lang) }) : t("set.m.needs", { n: m.min_ram_gb })} · {gb(m.size)} {t("llm.gb")}</span>
+            <div class="mact">
+              {#if llmDl && llmDl.model === m.id}<button class="btn sm" onclick={llmCancel}>{t("at.cancel")}</button>
+              {:else if m.installed && !on}<button class="btn sm" onclick={() => save({ llm_provider: "local", local_model: m.id })}>{t("set.m.use")}</button>
+                <button class="btn sm ghost danger" onclick={() => llmRemove(m)}><Icon name="trash" size={14} /> {t("llm.remove")}</button>
+              {:else if !m.installed}<button class="btn sm" disabled={!!llmDl || !m.fits} onclick={() => llmDownload(m.id)}><Icon name="download" size={14} /> {t("llm.download", { size: gb(m.size) })}</button>{/if}
+            </div>
           </div>
         {/each}
       </div>
@@ -233,7 +236,6 @@
   {/if}
 </section>
 
-{#if s.llm_provider !== "claude"}{@render hfCard()}{/if}
 
 <div class="card mcard stats-card" id="set-stats">
   <div class="stats-head">
@@ -253,8 +255,8 @@
 </div>
 
 <style>
-  .mhead { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; margin-top: -8px; }
-  .prov { display: flex; flex-direction: column; gap: 8px; }
+  .msub { margin-top: -8px; }                                    /* under the page's h1 */
+  .prov .seg { align-self: flex-start; }
   .cloud-note { align-items: flex-start; color: #FBD56B; font-size: 14px; padding: 12px 16px; }
   .cloud-note :global(svg) { flex: none; margin-top: 3px; }
   .two { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
@@ -282,18 +284,27 @@
   .mod.dim:not(.on) { opacity: .65; }
   .mtop { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 32px; }
   .mtop b { font-weight: 600; font-size: 16px; }
-  .badge.act { color: var(--bg); background: var(--text); }
+  .badge.act { color: var(--text); background: none; box-shadow: inset 0 0 0 1px var(--outline-3); }
   .small { font-size: 13px; }
-  .rec-tag { color: var(--danger); }
+  .rec-tag { color: var(--ok); }
   .sz { font-size: 12px; }
   .ram { display: flex; gap: 3px; }
   .ram i { flex: 1; height: 6px; border-radius: 2px; background: var(--field-line); }
   .ram i.f { background: var(--text); }
+  .ram i.over { background: var(--danger); }
+  /* the language-model cards share their rows (title, line, bar, size, button), so neighbours line up */
+  .g240 { row-gap: 0; }
+  .llm-card { display: grid; grid-row: span 5; grid-template-rows: subgrid; row-gap: 10px; margin-bottom: 12px; }
+  .llm-card .mtop b { min-width: 0; }
+  .mact { display: flex; gap: 8px; align-items: flex-end; }
+  .mact:empty { display: none; }
   .dl { display: flex; flex-direction: column; gap: 8px; }
   .dl .mono { font-size: 12px; color: var(--text); }
-  .lnk { border: 0; background: none; padding: 0; font: inherit; color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-  .lnk:hover { color: var(--danger); }
   .hf-note ul { margin: 4px 0; padding-left: 20px; }
+  .hf { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--outline-2); }
+  .badge.act.dim { color: var(--text-2); }
+  .sz-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+  .flush-r { margin-right: -12px; }
   .stats-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
   .stats-head > div:first-child { flex: 1; min-width: 220px; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }

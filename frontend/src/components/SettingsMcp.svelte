@@ -42,10 +42,16 @@
   const TOOLS = ["search", "meetings", "notes", "whispers"];
   const ICONS = { search: "search", meetings: "meet", notes: "pencil", whispers: "mic" };
   // The log names the asking app the way it introduces itself ("claude-ai", "Cursor"…): matched to a card loosely.
+  // Claude Desktop's agent mode introduces itself as "local-agent-mode-<server>", without "claude".
+  const ALIASES = { claude: ["local-agent-mode"] };
+  const matches = (a, c) => c.includes(a.id) || (ALIASES[a.id] || []).some(x => c.includes(x))
+    || a.name.toLowerCase().split(/[\s/·()]+/).some(w => w.length > 2 && c.includes(w));
   const lastFor = a => {
     const c = (m?.last_call?.client || "").toLowerCase();
-    return c && (c.includes(a.id) || a.name.toLowerCase().split(/[\s/·]+/).some(w => w.length > 2 && c.includes(w))) ? m.last_call : null;
+    return c && matches(a, c) ? m.last_call : null;
   };
+  // A request from an app none of the connected cards recognises still shows: above the list, with its name.
+  const unmatched = $derived(m?.last_call && !m.apps.some(a => a.connected && lastFor(a)) ? m.last_call : null);
   const when = iso => { const d = new Date(iso); const same = d.toDateString() === new Date().toDateString();
     return d.toLocaleString(app.lang === "en" ? "en-GB" : "ru-RU", same ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
 </script>
@@ -56,6 +62,7 @@
     <div class="card mcp-card">
       <div class="ch"><h2>{t("mcp.head")}</h2>{#if m}<span class="t2 small">{t("mcp.today", { n: m.calls_today || 0 })}</span>{/if}</div>
       {#if m}
+        {#if unmatched}<p class="t2 small lastreq">{t("mcp.last_other", { time: when(unmatched.at), client: unmatched.client })}</p>{/if}
         {#each m.apps as a (a.id)}
           <div class="mcp-app" class:off={!a.installed} data-app={a.id}>
             <span class="l"><b>{a.name}</b>
@@ -67,9 +74,9 @@
               {:else}<small>{t("mcp.installed")}</small>{/if}</span>
             <span class="acts">
               {#if a.connected}
-                <button class="btn sm ghost" onclick={() => set(a, false)} disabled={!!busy}>{t("mcp.disconnect")}</button>
-              {:else}
-                <button class="btn sm connect" class:primary={a.installed} onclick={() => set(a, true)} disabled={!!busy || !a.installed}>
+                <button class="btn sm" onclick={() => set(a, false)} disabled={!!busy}>{t("mcp.disconnect")}</button>
+              {:else if a.installed}
+                <button class="btn sm connect primary" onclick={() => set(a, true)} disabled={!!busy}>
                   {#if busy === a.id}<span class="spinner"></span>{/if}{t(a.stale ? "mcp.reconnect" : "mcp.connect")}</button>
               {/if}
             </span>
@@ -131,6 +138,7 @@
   .mcp-app .restart { color: var(--warn) !important; }
   .mcp-app .bad { color: var(--danger) !important; }
   .acts { display: flex; gap: 8px; }
+  .lastreq { padding: 12px 20px; border-bottom: 1px solid var(--outline-2); }
   .other { padding-bottom: 16px; }
   .other .ch { border-bottom: 0; padding-bottom: 8px; }
   .code-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 20px 0; }

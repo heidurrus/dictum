@@ -11,7 +11,7 @@
   import { api } from "../lib/api.js";
   import { cap, importFiles, transcribeSaved, askThenRecord } from "../lib/capture.svelte.js";
   import { fmtDate, fmtTime, speakerDisplay } from "../lib/format.js";
-  import { saveAudio } from "../lib/audio.js";
+  import { failureTitle } from "../lib/errors.js";
   import { app, t, go, loadSources, toast, rememberSource, currentProject, asrModelFor, asrLangs } from "../lib/state.svelte.js";
 
   let selectedId = $state(null);
@@ -56,7 +56,9 @@
   });
 
   const people = s => (s.people ? s.people.split(", ").map(l => speakerDisplay(l, null, t)).join(", ") : "");
-  const subOf = s => [people(s) || t("meet.tag." + s.tags), s.has_summary ? t("meet.recap_ready") : ""].filter(Boolean).join(" · ");
+  // The line under a title, always in this order: the state (when it is not Ready) · who spoke · the length (when its
+  // column is hidden). The kind is the icon before the title.
+  const TYPE_ICON = { recording: "mic", import: "upload", text: "doc" };
   const progress = s => (app.jobs[s.id] ? Math.round(app.jobs[s.id].progress || 0) : null);
   function stateOf(s) {
     if (s.status === "recording") return { cls: "rec", text: t("rec.recording") };
@@ -136,7 +138,7 @@
     } catch (err) { toast(err.message, { kind: "danger" }); }
   }
   const rowItems = s => [
-    { value: "rename", label: t("sources.rename"), icon: "pencil", hint: "↵" },
+    { value: "rename", label: t("sources.rename"), icon: "pencil", hint: "F2" },
     ...(s.status === "ready" ? [{ value: "copy", label: t("tr.copy_text"), icon: "copy" }] : []),
     { sep: true },
     { value: "delete", label: t("sources.delete"), icon: "trash", danger: true, hint: "⌫" },
@@ -146,10 +148,6 @@
     if (v === "rename") startRename(s);
     else if (v === "copy") copyText(s);
     else if (v === "delete") remove(s);
-  }
-  function saveMainAudio() {
-    const f = cur?.audio_files?.[0];
-    if (f) saveAudio(cur, f).catch(e => toast(String(e?.message || e), { kind: "danger" }));
   }
 
   // ── keys, drop ─────────────────────────────────────────────────────────────
@@ -192,11 +190,10 @@
 <div class="home">
   <section class="list" aria-label={t("nav.meetings")}>
     <div class="head">
-      <div class="tb-title">
+      <div class="h1row">
         <h1 class="screen-title">{t("nav.meetings")}</h1>
-        <p class="screen-sub">{app.sources.length ? sub : t("meet.empty_sub", { name: project?.name || "" })}</p>
-      </div>
-      <span class="imp-wrap" bind:this={impWrap}>
+        <!-- an empty project offers its import in the empty state, once -->
+        <span class="imp-wrap" bind:this={impWrap} class:hidden={!app.sources.length}>
         <button class="btn" onclick={() => (asrLangs().length > 1 ? (impOpen = !impOpen) : fileInput.click())} disabled={cap.uploading}
                 title="⌘O" aria-haspopup={asrLangs().length > 1 ? "dialog" : undefined} aria-expanded={asrLangs().length > 1 ? impOpen : undefined}>
           {#if cap.uploading}<span class="spinner"></span>{:else}<Icon name="upload" size={16} />{/if} {t("meet.import")}</button>
@@ -208,7 +205,9 @@
             <button class="btn primary" onclick={pickFiles}><Icon name="upload" size={16} /> {t("meet.imp_pick")}</button>
           </div>
         {/if}
-      </span>
+        </span>
+      </div>
+      <p class="screen-sub">{app.sources.length ? sub : t("meet.empty_sub", { name: project?.name || "" })}</p>
     </div>
 
     {#if cap.error}
@@ -242,7 +241,7 @@
       <div class="card table" id="t-list">
         <div class="tr th" aria-hidden="true">
           <span class="cap">{t("meet.col.title")}</span><span class="cap c-date">{t("meet.col.date")}</span><span class="cap c-len">{t("meet.col.len")}</span>
-          <span class="cap c-src">{t("meet.col.src")}</span><span class="cap">{t("meet.col.status")}</span><span></span>
+          <span></span><span></span>
         </div>
         <div class="rows scroll" role="listbox" aria-label={t("nav.meetings")}>
           {#each rows as m (m.id)}
@@ -256,22 +255,18 @@
                                                   onkeydown={e => renameKey(e, m)} onblur={() => saveRename(m)} /></label>
                   <span class="hint">{t("meet.rename_hint")}</span>
                 {:else}
-                  <b class="trunc" title={m.title}>{m.title}</b>
-                  <span class="sub trunc">{subOf(m)}<span class="s-len">{m.duration ? " · " + fmtTime(m.duration) : ""}</span></span>
+                  <span class="tline"><span class="kind" title={t("meet.tag." + m.tags)}><Icon name={TYPE_ICON[m.tags] || "doc"} size={14} /></span>
+                    <b class="trunc" title={m.title}>{m.title}</b></span>
+                  <span class="sub trunc">{#each [st.cls !== "ok" ? st : null, people(m) ? { text: people(m) } : null].filter(Boolean) as part, i (i)}{#if i}{" · "}{/if}<span class={part.cls ? "st-" + part.cls : ""}>{part.text}</span>{/each}<span class="s-len">{m.duration ? (st.cls !== "ok" || people(m) ? " · " : "") + fmtTime(m.duration) : ""}</span></span>
                 {/if}
               </span>
               <span class="mono t2 c-date">{when(m)}</span>
               <span class="mono t2 c-len">{m.duration ? fmtTime(m.duration) : "—"}</span>
-              <span class="t2 c-src">{t("meet.tag." + m.tags)}</span>
-              {#if st.cls === "run"}
-                <span class="prog"><span class="mono">{st.text}</span>
-                  {#if progress(m) != null}<span class="bar"><i style:width={progress(m) + "%"}></i></span>{/if}</span>
-              {:else}
-                <span class="status {st.cls}" title={st.tip || undefined}>{st.text}</span>
-              {/if}
+              <!-- the state is a dot; what it means is its tooltip, the line under the title (when it is not Ready) and the preview -->
+              <span class="status {st.cls} dot-only" title={st.tip ? `${st.text}: ${st.tip}` : st.text} aria-label={st.text}></span>
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
               <span class="more" onclick={e => e.stopPropagation()}>
-                <PopMenu cls="btn ghost icon sm morebtn" icon="more" chevron="" align="right" ariaLabel={t("meet.more", { title: m.title })}
+                <PopMenu cls="btn ghost icon sm morebtn" icon="more" chevron="" align="right" fixed ariaLabel={t("meet.more", { title: m.title })}
                          title={t("tr.more")} items={rowItems(m)} onpick={v => rowAction(m, v)} />
               </span>
             </div>
@@ -287,7 +282,7 @@
     <aside class="pv scroll" aria-label={t("meet.preview")}>
       <div>
         <p class="cap">{t("meet.preview")}</p>
-        <h2>{selected.title}</h2>
+        <h2 class="clamp3" title={selected.title}>{selected.title}</h2>
         <p class="mono t2 meta">{previewMeta}</p>
       </div>
       {#if selected.status === "recording"}
@@ -298,22 +293,29 @@
           {#if progress(selected) != null}<span class="bar"><i style:width={progress(selected) + "%"}></i></span>{/if}</div>
         <p class="t2 small">{t("meet.keep_working")}</p>
       {:else if selected.status === "recorded" || (selected.status === "failed" && selected.audio_file)}
-        {#if selected.status === "failed" && selected.error}<div class="banner danger"><Icon name="warn" /><span class="grow">{selected.error}</span></div>{/if}
+        {#if selected.status === "failed"}<div class="banner danger" title={selected.error || ""}><Icon name="warn" /><span class="grow">{failureTitle(selected.error)}</span></div>{/if}
         <p class="t2">{t("meet.raw")}</p>
         <div class="acts">
           <TranscribeButton cls="btn primary" text={t("meet.transcribe")} onpick={l => transcribeSaved(selected.id, asrModelFor(l))} />
-          {#if cur?.audio_files?.length}<button class="btn" onclick={saveMainAudio}><Icon name="download" size={14} /> {t("tr.save_audio")}</button>{/if}
+          {@render openBtn()}
         </div>
       {:else if selected.status === "failed"}
-        <div class="banner danger"><Icon name="warn" /><span class="grow">{selected.error || t("src.st.failed")}</span></div>
+        <div class="banner danger" title={selected.error || ""}><Icon name="warn" /><span class="grow">{failureTitle(selected.error)}</span></div>
+        <div class="acts">{@render openBtn()}</div>
       {:else if cur}
-        <Recap source={cur} onref={openAt} onchange={reloadDetail} />
+        <Recap source={cur} onref={openAt} onchange={reloadDetail} extra={openBtn} />
       {/if}
-      <button class="btn openbtn" onclick={() => open(selected.id)} disabled={selected.status === "processing" && !selected.duration}>
-        {t("meet.open")} <Icon name="arrow" size={16} /></button>
+      {#if selected.status === "recording" || selected.status === "processing" || (selected.status === "ready" && !cur)}
+        <div class="acts">{@render openBtn()}</div>
+      {/if}
     </aside>
   {/if}
 </div>
+
+{#snippet openBtn()}
+  <button class="btn openbtn" onclick={() => open(selected.id)} disabled={selected.status === "processing" && !selected.duration}>
+    <Icon name="open" size={16} /> {t("meet.open")}</button>
+{/snippet}
 
 {#if dragging}
   <div class="dropzone"><div><Icon name="upload" size={20} /><h3>{t("src.drop_now")}</h3><p>{t("sources.upload.formats")}</p></div></div>
@@ -322,22 +324,26 @@
 <style>
   .home { display: flex; height: 100%; min-height: 0; }
   .list { flex: 1 1 520px; min-width: 0; padding: 24px var(--gutter); display: flex; flex-direction: column; gap: 20px; min-height: 0; }
-  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .head { display: flex; flex-direction: column; min-width: 0; }
+  .h1row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
   .imp-wrap { position: relative; }
   .imp-pop { top: calc(100% + 6px); width: 340px; max-width: none; max-height: none; padding: var(--s-6); display: grid; gap: var(--s-5); }
   .rp-title { font: var(--w-semibold) var(--size-item)/var(--lh-item) var(--font); }
   .tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .tools .search { min-width: 200px; height: 42px; }
-  .tools :global(.sortbtn) { height: 42px; color: var(--text-2); }
+  .tools .search { min-width: 120px; }
+  .tools :global(.sortbtn) { color: var(--text-2); }
 
   .table { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .rows { min-height: 0; }
-  .tr { display: grid; grid-template-columns: minmax(0, 1fr) 112px 72px 96px 156px 32px; gap: 16px; align-items: center; padding: 0 8px 0 16px;
+  /* the title gets at least half the row; the state is a 16 px dot */
+  .tr { display: grid; grid-template-columns: minmax(50%, 1fr) 112px 64px 16px 32px; gap: 16px; align-items: center; padding: 0 8px 0 16px;
     min-height: 60px; border-bottom: 1px solid var(--outline-2); cursor: default; transition: background var(--d-base); outline: none; }
   .rows .tr:last-child { border-bottom: 0; }
   .th { min-height: 40px; background: var(--head-row); cursor: default; }
   .rows .tr:hover { background: var(--hover); }
-  .rows .tr.on { background: var(--selected); }
+  .rows .tr.on { background: var(--surface-3); box-shadow: inset 2px 0 0 var(--text); }
+  .tline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .kind { color: var(--text-3); display: flex; flex: none; }
   .rows .tr:focus-visible { box-shadow: inset 0 0 0 2px var(--text); }
   .ttl { display: flex; flex-direction: column; min-width: 0; gap: 2px; padding: 8px 0; }
   .ttl b { font-weight: 500; font-size: 15px; }
@@ -345,7 +351,11 @@
   .s-len { display: none; }
   .rn { height: 32px; padding: 0 8px; border-color: var(--field-focus); background: var(--bg); }
   .rn input { font-weight: 500; }
-  .c-date, .c-len { font-size: 13px; }
+  .rows .c-date, .rows .c-len { font-size: 13px; }
+  .th > * { line-height: 14px; }
+  .dot-only { justify-self: center; gap: 0; }
+  .status.run::before { background: var(--text-2); animation: blink 1.4s ease-in-out infinite; }
+  .st-run { color: var(--text); } .st-warn { color: var(--warn); } .st-danger { color: var(--danger); } .st-rec { color: var(--rec); }
   .prog { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .prog .mono { font-size: 12px; }
   .more { display: flex; }
@@ -368,7 +378,7 @@
   .pv .meta { margin-top: 8px; font-size: 12px; }
   .pv .acts { display: flex; gap: 8px; flex-wrap: wrap; }
   .pv .small { font-size: 13px; }
-  .openbtn { align-self: flex-start; }
+  .clamp3 { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
   .dropzone { position: fixed; inset: 0; z-index: 140; background: var(--scrim); display: grid; place-items: center;
     pointer-events: none; animation: fade var(--d-fast) var(--ease-out); }
@@ -378,9 +388,9 @@
   .dropzone p { color: var(--text-3); font-size: var(--size-foot); }
 
   /* What hides first as the window narrows (the design's breakpoints, window widths) */
-  @media (max-width: 1360px) { .tr { grid-template-columns: minmax(0, 1fr) 112px 72px 156px 32px; } .c-src { display: none; } }
-  @media (max-width: 1280px) { .tr { grid-template-columns: minmax(0, 1fr) 112px 156px 32px; } .c-len { display: none; } .s-len { display: inline; } }
+  @media (max-width: 1280px) { .tr { grid-template-columns: minmax(50%, 1fr) 112px 16px 32px; } .c-len { display: none; } .s-len { display: inline; }
+    .pv { flex-basis: 300px; min-width: 280px; padding: 20px; } }
   @media (max-width: 1180px) { .pv { display: none; } }
-  @media (max-width: 860px) { .tr { grid-template-columns: minmax(0, 1fr) 132px 32px; } .c-date { display: none; } }
+  @media (max-width: 860px) { .tr { grid-template-columns: minmax(0, 1fr) 16px 32px; } .c-date { display: none; } }
   @media (max-width: 760px) { .list { padding: 16px; } }
 </style>

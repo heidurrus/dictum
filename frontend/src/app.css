@@ -35,6 +35,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 h1, h2, h3, h4, p { margin: 0; }
 a { color: var(--text); text-decoration: none; }
 a:hover { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+/* links people wrote or said: underlined, and a long URL breaks anywhere rather than leave its box */
+a.ext { text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--outline-3); overflow-wrap: anywhere; }
 ::selection { background: #3A3A40; color: var(--text); }
 ::placeholder { color: var(--text-3); }
 .num { font-variant-numeric: tabular-nums; }
@@ -49,7 +51,8 @@ a:hover { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
 .cap { font: var(--w-medium) var(--size-caption)/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
 
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: var(--r-s); }
+/* one focus ring for every control: 2 px of the field-focus grey, 2 px away */
+:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; border-radius: var(--r-s); }
 
 .scroll { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--surface-4) transparent; overscroll-behavior: contain; }
 .scroll::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -77,7 +80,8 @@ a:hover { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
 
 .page-head { display: flex; align-items: flex-end; gap: 16px; padding: 24px var(--gutter) 20px; min-width: 0; flex: none; flex-wrap: wrap; }
 .tb-title { display: grid; min-width: 0; flex: 0 1 auto; }
-.screen-title { font: var(--w-semibold) 30px/36px var(--font); letter-spacing: -.02em;
+/* every page's h1: 28 / 600 (the meeting's editable title is a deliberate 24, it is often two lines) */
+.screen-title { font: var(--w-semibold) var(--size-large)/var(--lh-large) var(--font); letter-spacing: -.02em;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .screen-sub { color: var(--text-2); margin-top: 8px; font-variant-numeric: tabular-nums;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -152,7 +156,9 @@ a:hover { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
   transition: background var(--d-base), border-color var(--d-base), color var(--d-fast), opacity var(--d-fast); }
 .btn:hover:not(:disabled) { background: #202024; border-color: var(--outline-3); text-decoration: none; color: var(--text); }
 .btn:active:not(:disabled) { background: #141416; }
-.btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.btn:focus-visible { outline: 2px solid var(--field-focus); outline-offset: 2px; }
+/* a ghost button in the flow of text: its label stands on the text's left edge, not its padding */
+.btn.ghost.flush { margin-left: -14px; } .btn.sm.ghost.flush { margin-left: -12px; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.primary, .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .btn.primary:hover:not(:disabled), .btn-primary:hover:not(:disabled) { background: #fff; border-color: #fff; color: var(--on-primary); }
@@ -178,9 +184,11 @@ a:hover { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
 .btn.primary .kbd, .btn-primary .kbd { border-color: rgba(11,11,12,.25); color: var(--on-primary); }
 
 /* ── Segmented control, tabs ────────────────────────────────────────────── */
-.seg { display: inline-flex; gap: 2px; padding: 4px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--field-line);
+/* two control heights: --h-ctl (buttons, fields, segments, sort) and --h-ctl-sm (buttons in rows, chips);
+   a segment is a 36 px box (1 px border, 3 px padding) of 28 px options */
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--field-line);
   flex: none; max-width: 100%; }
-.seg button { height: 32px; padding: 0 12px; border: 0; background: none; border-radius: var(--r-s); color: var(--text-2);
+.seg button { height: 28px; padding: 0 12px; border: 0; background: none; border-radius: var(--r-s); color: var(--text-2);
   font: var(--w-medium) 13px/1 var(--font); display: inline-flex; align-items: center; gap: var(--s-3); white-space: nowrap; cursor: pointer;
   transition: background var(--d-base) var(--ease-out), color var(--d-fast); }
 .seg button:hover:not(:disabled) { color: var(--text); }

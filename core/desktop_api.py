@@ -28,6 +28,13 @@ class DesktopApi:
     def open_in_browser(self):
         webbrowser.open(self._base)
 
+    def open_url(self, url):
+        """A link from a transcript, a recap or a note, in the system browser. Web addresses only."""
+        if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
+            return {"error": "not a web link"}
+        webbrowser.open(url)
+        return {"ok": True}
+
     def save_file(self, path, filename):
         """Fetch one of the app's own URLs (e.g. /api/projects/…/export.zip) and save it where the user says."""
         if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):

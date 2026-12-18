@@ -6,6 +6,7 @@
   import { keyOf } from "../lib/keys.js";
   import { DEFAULT_HOTKEYS, comboLabel } from "../lib/hotkeys.js";
   import { NAV_ITEMS, NAV_SETTINGS } from "./Sidebar.svelte";
+  import Keys from "./Keys.svelte";
   import { t } from "../lib/state.svelte.js";
 
   let { s, save } = $props();
@@ -86,20 +87,20 @@
 </script>
 
 <div class="setcard card-m hotkeys">
-  <h3>{t("set.k.title")}</h3><p class="d">{t("set.k.d")}</p>
+  <p class="d">{t("set.k.d")}</p>
   {#each ACTIONS as a (a)}
     {@const st = stateOf(a)}
     <div class="row hk" data-action={a} class:rec={recording === a} ondblclick={() => start(a)} role="group" aria-label={name(a)}>
       <div class="l"><b>{name(a)}</b>
         {#if message?.action === a}<small class="msg" class:bad={message.bad}>{message.text}</small>
-        {:else}<small class="hk-status" data-status={st}>{t("set.k.st." + st)}</small>{/if}</div>
+        {:else if st !== "window"}<small class="hk-status" data-status={st}>{t("set.k.st." + st)}</small>{/if}</div>
       {#if recording === a}
         <span class="kbd rec-kbd">{t("set.k.press")}</span>
         <button class="btn sm ghost" onclick={() => (recording = null)}>{t("at.cancel")}</button>
       {:else}
-        <span class="kbd combo">{comboLabel(map[a])}</span>
+        <Keys combo={map[a]} size="sm" />
         <button class="btn sm" onclick={() => start(a)}>{t("set.k.change")}</button>
-        <button class="btn sm ghost" disabled={canon(map[a]) === DEFAULT_HOTKEYS[a]} onclick={() => apply(a, DEFAULT_HOTKEYS[a])}>{t("set.k.reset")}</button>
+        {#if canon(map[a]) !== DEFAULT_HOTKEYS[a]}<button class="btn sm ghost" onclick={() => apply(a, DEFAULT_HOTKEYS[a])}>{t("set.k.reset")}</button>{/if}
       {/if}
     </div>
   {/each}
@@ -117,7 +118,7 @@
 <style>
   .hk { user-select: none; }
   .hk.rec { background: var(--primary-c); border-radius: 12px; padding-left: 10px; padding-right: 10px; }
-  .kbd.combo, .rec-kbd { height: 24px; padding: 0 10px; font-size: 13px; }
+  .rec-kbd { height: 24px; padding: 0 10px; font-size: 13px; }
   .msg { color: var(--ok) !important; }
   .msg.bad { color: var(--danger) !important; }
   .hk-status[data-status="taken"], .hk-status[data-status="invalid"] { color: var(--warn) !important; }

@@ -1,4 +1,5 @@
 import datetime
+import difflib
 import io
 import json
 import os
@@ -34,7 +35,7 @@ from core.jobs import JobCancelled, JobStore, SerialQueue
 from core.paths import make_job_log, models_dir, recordings_dir, use_app_model_cache
 from core.macos_permissions import microphone_access
 from core.realtime import realtime
-from core.recorder import (SAMPLE_RATE as REC_SAMPLE_RATE, DualChannelRecorder, mix_wavs, wav_peak)
+from core.recorder import (SAMPLE_RATE as REC_SAMPLE_RATE, DualChannelRecorder, mix_wavs, wav_level, wav_peak)
 from core.security import install_local_only_guard
 from core.setup_plan import StateFile
 from core.store import Store, StoreError
@@ -273,19 +274,63 @@ def _channel_segments(job_id, path, model_name, diarize, device, label):
             for s in segments if s["text"].strip()]
 
 
+ECHO_SLACK = 1.0          # seconds: the two channels' line times differ a little
+ECHO_RATIO = 0.8
+
+
+def _words(text):
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+
+
+def _covered(a, b):
+    """Every word of line a is in line b: the same text, or a (three words or more) inside a longer b."""
+    a, b = _words(a["text"]), _words(b["text"])
+    if not a or not b:
+        return False
+    return difflib.SequenceMatcher(None, a, b).ratio() > ECHO_RATIO or (len(a.split()) >= 3 and a in b)
+
+
+def _overlap(a, b):
+    if a["start"] is None or b["start"] is None:
+        return False
+    return a["start"] <= (b["end"] or b["start"]) + ECHO_SLACK and b["start"] <= (a["end"] or a["start"]) + ECHO_SLACK
+
+
+def drop_echo(mine, theirs, level):
+    """Both channels without the copies of one speech: the other side coming out of the speakers into the microphone,
+    or the user's own voice coming back in the call's audio. Of two lines said at the same time with the same words, the
+    one in the channel where it is quieter goes, when the louder one has all its words. level(line, mic) -> dBFS."""
+    gone = set()
+    for m in mine:
+        for o in theirs:
+            if id(o) in gone or not _overlap(m, o):
+                continue
+            mic_louder = level(m, True) >= level(o, False)
+            quiet, loud = (o, m) if mic_louder else (m, o)
+            if _covered(quiet, loud):
+                gone.add(id(quiet))
+                if quiet is m:
+                    break
+    return [s for s in mine if id(s) not in gone], [s for s in theirs if id(s) not in gone]
+
+
 def _transcribe_channels(job_id, mic_path, sys_path, model_name, diarize, device):
     """Transcribe each recorded channel on its own and merge them in time order.
 
     Mic segments are the user; system-audio segments are diarized when asked (the
-    remote participants), otherwise labelled OTHER. A silent channel is skipped.
+    remote participants), otherwise labelled OTHER. A silent channel is skipped. A line both channels heard
+    stays once, in the channel it is louder in (drop_echo).
     """
-    segments = []
+    mine, theirs = [], []
     if mic_path and os.path.exists(mic_path) and wav_peak(mic_path) > 0:
         set_progress(job_id, 1, "Transcribing your microphone…")
-        segments += _channel_segments(job_id, mic_path, model_name, False, device, BA_LABEL)
+        mine = _channel_segments(job_id, mic_path, model_name, False, device, BA_LABEL)
     if sys_path and os.path.exists(sys_path) and wav_peak(sys_path) > 0:
         set_progress(job_id, 50, "Transcribing the other side of the call…")
-        segments += _channel_segments(job_id, sys_path, model_name, diarize, device, OTHER_LABEL)
+        theirs = _channel_segments(job_id, sys_path, model_name, diarize, device, OTHER_LABEL)
+    if mine and theirs:
+        mine, theirs = drop_echo(mine, theirs, lambda s, mic: wav_level(mic_path if mic else sys_path, s["start"], s["end"] or s["start"]))
+    segments = mine + theirs
     segments.sort(key=lambda s: (s["start"] is None, s["start"] or 0.0))
     return {"text": _as_text(segments), "segments": segments, "diarized": True, "channels": True}
 
@@ -1668,7 +1713,8 @@ def api_source(source_id):
                     # legacy: the summary of the current style, else the newest of any style
                     "summary": summaries.get(current) or library.latest_summary(source_id),
                     "audio_url": f"/api/sources/{source_id}/audio" if source.get("audio_file") else None,
-                    "audio_files": _audio_files(source)})
+                    "audio_files": _audio_files(source),
+                    "folder": library.source_dir(source)})               # "Показать папку" when its audio is gone
 
 
 @app.route("/api/sources/<source_id>/live")

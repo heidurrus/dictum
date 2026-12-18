@@ -21,6 +21,7 @@
 <style>
   .opts { display: grid; gap: var(--s-6); grid-template-columns: minmax(0, 1fr); }
   .field { justify-items: start; }
+  .field .seg { width: fit-content; }
   .sw { display: flex; align-items: center; gap: var(--s-6); justify-content: space-between; cursor: pointer; }
   .sw b { font-weight: var(--w-medium); display: block; }
   .sw .hint { display: block; }

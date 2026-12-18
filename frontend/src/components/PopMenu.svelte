@@ -4,7 +4,7 @@
 
   // items: [{ value, label, hint, icon, danger, sep, disabled }]
   let { label = "", value = undefined, text = "", items = [], onpick, align = "left", cls = "popbtn", icon = "", title = "",
-        ariaLabel = "", chevron = "updown", disabled = false } = $props();
+        ariaLabel = "", chevron = "updown", disabled = false, fixed = false } = $props();
   let open = $state(false);
   let root = $state(null);
   let flip = $state(false);              // the menu would leave its pane on the right: hang it from the right edge
@@ -13,6 +13,24 @@
     const m = root?.querySelector(".menu");
     const pane = root?.closest(".pane, .toolbar, .sheet") || document.body;
     if (m && m.getBoundingClientRect().right > pane.getBoundingClientRect().right - 8) flip = true;
+  });
+  // fixed: the menu floats over the window, for a button inside a scrolling box that would cut it (a table's rows).
+  // It opens upward when there is no room below, and closes when anything scrolls.
+  let place = $state("");
+  function toggle() {
+    open = !open;
+    if (!open || !fixed) return;
+    const r = root.querySelector("button").getBoundingClientRect();
+    const up = innerHeight - r.bottom < 260;
+    const v = up ? `top: auto; bottom: ${innerHeight - r.top + 4}px` : `top: ${r.bottom + 4}px; bottom: auto`;
+    const h = align === "right" ? `left: auto; right: ${Math.max(8, innerWidth - r.right)}px` : `right: auto; left: ${Math.max(8, Math.min(r.left, innerWidth - 248))}px`;
+    place = `position: fixed; ${v}; ${h}`;
+  }
+  $effect(() => {
+    if (!open || !fixed) return;
+    const close = e => { if (!root?.contains(e.target)) open = false; };
+    window.addEventListener("scroll", close, true);
+    return () => window.removeEventListener("scroll", close, true);
   });
   const current = $derived(items.find(i => i.value === value));
 
@@ -37,14 +55,14 @@
 
 <span class="pop" bind:this={root} onkeydown={onKey} role="presentation">
   <button class={cls} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel || undefined} {title} {disabled}
-          onclick={() => (open = !open)}>
+          onclick={toggle}>
     {#if icon}<Icon name={icon} size={14} />{/if}
     {#if label}<span class="lab">{label}</span>{/if}
     {#if text || current}<span class="trunc">{text || current.label}</span>{/if}
     {#if chevron}<Icon name={chevron} size={12} />{/if}
   </button>
   {#if open}
-    <div class="menu" class:right={align === "right" || flip} role="menu">
+    <div class="menu" class:right={align === "right" || flip} role="menu" style={fixed ? place : undefined}>
       {#each items as item, i (i)}
         {#if item.sep}<hr />
         {:else if item.heading}<div class="menu-label">{item.heading}</div>

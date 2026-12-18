@@ -10,7 +10,8 @@
   import { app, t, go, loadSources } from "../lib/state.svelte.js";
 
   // auto: write the first summary on arrival (the "import and summarise" route), in the default style.
-  let { source, auto = false, onref = null, onchange = () => {}, shown = $bindable("") } = $props();
+  // extra: a button the host puts on the recap's own row of actions (Встречи: "Открыть встречу").
+  let { source, auto = false, onref = null, onchange = () => {}, shown = $bindable(""), extra = null } = $props();
 
   const STYLES = ["brief", "bullets", "actions"];
   let style = $state("brief");
@@ -35,6 +36,8 @@
 
   const rows = $derived({ ...(source?.summaries || {}), ...fresh });
   const row = $derived(rows[style] || null);
+  // The style switch shows once there is something to switch between; before the first recap only "Написать резюме".
+  const anyRecap = $derived(Object.keys(rows).length > 0 || !!running);
   const newCount = $derived(!row || row.through_idx == null || !source ? 0
     : source.segments.filter(s => s.idx > row.through_idx).length);
   const hasText = $derived(!!source?.segments?.length);
@@ -86,11 +89,14 @@
 </script>
 
 <div class="recap">
-  <div class="seg rc-seg" role="group" aria-label={t("rc.style")}>
-    {#each STYLES as s (s)}
-      <button aria-pressed={style === s} onclick={() => pick(s)}>{t("rc." + s)}</button>
-    {/each}
-  </div>
+  {#if anyRecap}
+    <!-- the style is a row of text tabs, not a second segmented box under the page's Резюме / Заметки -->
+    <div class="rc-seg rc-tabs" role="tablist" aria-label={t("rc.style")}>
+      {#each STYLES as s (s)}
+        <button role="tab" aria-selected={style === s} onclick={() => pick(s)}>{t("rc." + s)}</button>
+      {/each}
+    </div>
+  {/if}
   {#if error}
     <div class="banner danger"><Icon name="warn" /><span class="grow">{error.message}</span>
       {#if error.setup}<button class="btn sm" onclick={() => go("/settings")}>{t("err.open_settings")}</button>{/if}</div>
@@ -103,23 +109,29 @@
     <div class="md summary" class:refs={!!onref} class:todo={style === "actions"} onclick={onClick}>{@html renderMarkdown(row.text)}</div>
     {#if style === "actions"}<p class="due-note">{t("rc.due_note")}</p>{/if}
     <div class="rc-foot">
-      <p class="fresh">
-        {#if newCount}<span>{t("rc.new_n", { n: newCount })}</span>
-          <button class="btn sm rc-update" disabled={!!running} onclick={() => run(true)}>{t("rc.update_new")}</button>
-        {:else}<span class="t2">{t("rc.none_new")}</span>{/if}
-        <button class="btn sm ghost rc-rebuild" disabled={!!running} onclick={() => run(false)}>{t("rc.rebuild")}</button>
-      </p>
+      <p class="fresh" class:t2={!newCount}>{newCount ? t("rc.new_n", { n: newCount }) : t("rc.none_new")}</p>
+      <div class="acts">
+        {#if newCount}<button class="btn sm rc-update" disabled={!!running} onclick={() => run(true)}>{t("rc.update_new")}</button>{/if}
+        <button class="btn sm ghost rc-rebuild" class:flush={!newCount} disabled={!!running} onclick={() => run(false)}>{t("rc.rebuild")}</button>
+      </div>
       <p class="mono t3 when">{t("meet.updated", { when: fmtDate(row.created_at, app.lang), model: row.model })}</p>
     </div>
   {:else if hasText && !error}
-    <div class="empty small"><p>{t("rc.none")}</p>
-      <button class="btn" onclick={() => run(false)} disabled={!!running}><Icon name="spark" size={14} /> {t("rc.make")}</button></div>
+    <div class="rc-empty"><p class="t2">{t(anyRecap ? "rc.none" : "rc.none_any")}</p>
+      <div class="acts"><button class="btn" onclick={() => run(false)} disabled={!!running}><Icon name="spark" size={14} /> {t("rc.make")}</button>
+        {@render extra?.()}</div></div>
   {/if}
+  {#if extra && (row || (running && running.style === style) || !hasText || error)}<div class="acts">{@render extra()}</div>{/if}
 </div>
 
 <style>
   .recap { display: grid; gap: 16px; align-content: start; min-width: 0; }
-  .rc-seg { justify-self: start; overflow-x: auto; }
+  .rc-tabs { justify-self: start; display: flex; gap: 16px; overflow-x: auto; max-width: 100%; border-bottom: 1px solid var(--outline-2); }
+  .rc-tabs button { border: 0; background: none; padding: 6px 0 8px; margin-bottom: -1px; font: var(--w-medium) 13px/1 var(--font); color: var(--text-3);
+    border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+  .rc-tabs button:hover { color: var(--text); }
+  .rc-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .hint { color: var(--text-3); font-size: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .summary { font-size: 15px; line-height: 1.6; }
   .summary :global(ul) { list-style: none; padding: 0; display: grid; gap: 12px; margin: 0 0 12px; }
@@ -136,9 +148,10 @@
   .summary.todo :global(li b) { display: block; font-weight: 400; }
   .due-note { font-size: 12px; color: var(--text-3); margin-top: -8px; }
   .rc-foot { display: grid; gap: 8px; }
-  .fresh { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; font-size: 13px;
-    padding: 12px; border-radius: var(--r-m); background: var(--surface-2); }
+  .fresh { font-size: 13px; }
   .when { font-size: 12px; }
-  .empty.small { padding: 24px 0; }
-  .empty.small p { font-size: var(--size-body); }
+  /* no recap yet: a grey line and the button under it, on the column's left edge */
+  .rc-empty { display: grid; gap: 12px; justify-items: start; }
+  .rc-foot { padding-top: 12px; border-top: 1px solid var(--outline-2); }
+  .rc-empty p { font-size: var(--size-item); }
 </style>

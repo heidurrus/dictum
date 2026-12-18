@@ -392,3 +392,13 @@ def test_desktop_folder_picker():
         "path": "/Volumes/Data/Dictum"}
     assert DesktopApi("http://x", lambda n: None, ask_folder=lambda: None).choose_folder() == {"cancelled": True}
     assert "error" in DesktopApi("http://x", lambda n: None).choose_folder()
+
+
+def test_desktop_opens_only_web_links_in_the_browser(monkeypatch):
+    from core import desktop_api
+    opened = []
+    monkeypatch.setattr(desktop_api.webbrowser, "open", opened.append)
+    api = desktop_api.DesktopApi("http://x", lambda n: None)
+    assert api.open_url("https://docs.example.com/a?b=c") == {"ok": True}
+    assert "error" in api.open_url("file:///etc/passwd") and "error" in api.open_url(None)
+    assert opened == ["https://docs.example.com/a?b=c"]

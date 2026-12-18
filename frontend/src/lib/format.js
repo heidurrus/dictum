@@ -23,6 +23,22 @@ export function fmtDate(epochSeconds, lang) {
   return `${pad(d.getDate())} ${(MONTHS[lang] || MONTHS.ru)[d.getMonth()]}${year} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+// A URL in what people said or wrote, without the punctuation that ends the sentence around it.
+const URL_RE = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]»'’]/g;
+
+// [{t}, {t, href}]: a line's text with its links, for markup that renders them as <a class="ext">.
+export function linkParts(text) {
+  const out = [];
+  let at = 0;
+  for (const m of String(text || "").matchAll(URL_RE)) {
+    if (m.index > at) out.push({ t: text.slice(at, m.index) });
+    out.push({ t: m[0], href: m[0] });
+    at = m.index + m[0].length;
+  }
+  if (at < String(text || "").length) out.push({ t: text.slice(at) });
+  return out;
+}
+
 export function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -30,6 +46,7 @@ export function esc(value) {
 // Minimal Markdown → HTML for summaries. Escapes first, so model output can never inject HTML.
 export function renderMarkdown(md) {
   const inline = t => t
+    .replace(URL_RE, u => `<a class="ext" href="${u}" target="_blank" rel="noopener">${u}</a>`)
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
     .replace(/(^|[^*\w])\*(?!\s)([^*]+?)\*(?![*\w])/g, "$1<i>$2</i>")        // *italic* (meeting notes)
     // [Name, mm:ss]: the time code is shown, the name goes into the tooltip (6.1).

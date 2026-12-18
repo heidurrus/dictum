@@ -57,11 +57,11 @@
     <div class="row">
       <div class="l"><b class="mono path">{st.path}</b>
         <small class="counts">{t("set.sto.counts", { projects: st.counts.projects, meetings: st.counts.meetings,
-          whispers: st.counts.whispers })} · {size(st.bytes)}</small></div>
+          whispers: st.counts.whispers })} · {size(st.bytes)}</small>
+        {#if !st.movable}<small class="env">{t("set.sto.env")}</small>{/if}</div>
       {#if st.movable && !done}<button class="btn sm" onclick={change} disabled={!!moving}>{t("set.sto.change")}</button>{/if}
       {#if desktop()}<button class="btn sm" onclick={() => reveal(st.path)}><Icon name="folder" size={14} /> {t("set.sto.show")}</button>{/if}
     </div>
-    {#if !st.movable}<p class="hint">{t("set.sto.env")}</p>{/if}
     {#if choosing && !done}
       <div class="row col move">
         <label class="l" for="newdir"><b>{t("set.sto.new")}</b><small>{t("set.sto.new_d")}</small></label>
@@ -85,10 +85,11 @@
       <button class="btn sm" onclick={removeOld}><Icon name="trash" size={14} /> {t("set.sto.old_delete", { size: size(st.old_models) })}</button>
     </div>
   {/if}
-  <label class="row">
+  <!-- not a choice: the audio always stays with its meeting, so it is said, not a switch that can't move -->
+  <div class="row">
     <span class="l"><b>{t("set.sto.audio")}</b><small>{t("set.sto.audio_d")}</small></span>
-    <input type="checkbox" class="switch" checked disabled aria-label={t("set.sto.audio")} />
-  </label>
+    <span class="t2">{t("set.sto.always")}</span>
+  </div>
 </div>
 
 <style>
@@ -96,4 +97,5 @@
   .move .input-row { flex-wrap: wrap; }
   .move .input { flex: 1; min-width: 240px; }
   .restart { margin-top: 8px; display: flex; gap: 6px; align-items: center; }
+  .env { margin-top: 6px !important; }
 </style>

@@ -8,7 +8,6 @@
   import Meetings from "./screens/Meetings.svelte";
   import Meeting from "./screens/Meeting.svelte";
   import Settings from "./screens/Settings.svelte";
-  import Skills from "./screens/Skills.svelte";
   import Whisper from "./screens/Whisper.svelte";
   import Onboarding from "./screens/Onboarding.svelte";
   import Tutorial from "./components/Tutorial.svelte";
@@ -27,7 +26,7 @@
   setLangSource(() => app.lang);
   setJobStartedHook(jobsTick);
   // Screens rebuilt on panes; the others still scroll as one page inside the main area.
-  const INSPECTOR = { transcript: "source", skills: "skills" };
+  const INSPECTOR = { transcript: "source" };
   // The first run (5.0 C8) replaces the shell until it is done; #/onboarding opens it again from Help.
   const onboarding = $derived(ready && (!onb.done || app.route.name === "onboarding"));
   function onKey(e) {
@@ -103,6 +102,9 @@
 </script>
 
 <svelte:window onkeydown={onKey} />
+<!-- a web link opens in the system browser: the desktop window is the app, not a browser -->
+<svelte:document onclick={e => { const a = e.target.closest?.("a[href^='http']");
+  if (a && window.pywebview?.api?.open_url) { e.preventDefault(); window.pywebview.api.open_url(a.href); } }} />
 
 {#if error}
   <div class="boot-error note danger">{t("err.generic", { error })}</div>
@@ -117,11 +119,9 @@
       <div class="page">
         {#if app.route.name === "meetings"}
           <Meetings />
-        {:else if app.route.name === "skills"}
-          <Skills />
         {:else if app.route.name === "transcript"}
           {#key app.route.id}<Meeting id={app.route.id} autoSummarize={app.route.summarize} focusSeg={app.route.seg} focusNotes={app.route.notes} />{/key}
-        {:else if app.route.name === "settings"}
+        {:else if app.route.name === "settings" || app.route.name === "skills"}
           <Settings />
         {:else if app.route.name === "whisper"}
           <Whisper />

@@ -105,12 +105,12 @@
 
 <div class="col-head" class:bare={!head}>
   {#if head}<h2>{t("meet.tab.notes")}</h2>{/if}
-  <span class="grow"></span>
   <span class="notes-state" class:err={status === "error"} title={status === "error" ? error : undefined}>
     {#if status === "saving"}{t("nt.saving")}
     {:else if status === "error"}{t("nt.save_failed")}
     {:else if status === "saved" && savedAt}{t("nt.saved_at", { time: clock(savedAt) })}
     {:else}{t("nt.auto")}{/if}</span>
+  <span class="grow"></span>
   <button class="btn sm ghost" aria-pressed={preview} onclick={() => (preview = !preview)}>{preview ? t("nt.edit") : t("nt.preview")}</button>
 </div>
 {#if preview}
