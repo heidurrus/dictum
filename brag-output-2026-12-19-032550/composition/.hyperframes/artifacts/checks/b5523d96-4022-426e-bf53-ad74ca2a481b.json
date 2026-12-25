@@ -1,0 +1,1060 @@
+{
+  "ok": false,
+  "strict": false,
+  "browserSkipped": false,
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "filesScanned": 8
+  },
+  "runtime": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "layout": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 8,
+    "findings": [
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 3.583,
+        "selector": "#rc-shot",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -1994.92,
+          "top": -124.74,
+          "right": 2559.64,
+          "bottom": 2437.2,
+          "width": 4554.56,
+          "height": 2561.94
+        },
+        "containerSelector": "#record > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 1994.92,
+          "right": 639.64,
+          "top": 124.74,
+          "bottom": 1357.2
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/record.html",
+        "bbox": {
+          "x": -1994.92,
+          "y": -124.74,
+          "width": 4554.56,
+          "height": 2561.94
+        },
+        "firstSeen": 3.583,
+        "lastSeen": 5.972,
+        "occurrences": 2,
+        "heldMs": 0,
+        "times": [
+          3.583,
+          5.972
+        ]
+      },
+      {
+        "code": "escaped_container",
+        "severity": "info",
+        "time": 3.583,
+        "selector": "#rc-shot",
+        "message": "Positioned element renders far outside its offset parent — its coordinates were likely computed in a different frame (canvas/viewport pixels).",
+        "rect": {
+          "left": -1994.92,
+          "top": -124.74,
+          "right": 2559.64,
+          "bottom": 2437.2,
+          "width": 4554.56,
+          "height": 2561.94
+        },
+        "containerSelector": "#record > div:nth-of-type(1)",
+        "text": "",
+        "fixHint": "Compute left/top in the offset parent's frame (subtract its rect), or mark intentional placement with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/record.html",
+        "bbox": {
+          "x": -1994.92,
+          "y": -124.74,
+          "width": 4554.56,
+          "height": 2561.94
+        },
+        "firstSeen": 3.583,
+        "lastSeen": 3.583,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          3.583
+        ]
+      },
+      {
+        "code": "panel_out_of_canvas",
+        "severity": "info",
+        "time": 3.583,
+        "selector": "#rc-c0",
+        "message": "Painted panel extends outside the composition canvas.",
+        "rect": {
+          "left": -1217.8,
+          "top": 732.62,
+          "right": 1372.61,
+          "bottom": 846.49,
+          "width": 2590.41,
+          "height": 113.86
+        },
+        "containerSelector": "#root",
+        "text": "",
+        "fixHint": "Move the panel inward, or mark intentional off-canvas animation with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 1217.8
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/record.html",
+        "bbox": {
+          "x": -1217.8,
+          "y": 732.62,
+          "width": 2590.41,
+          "height": 113.86
+        },
+        "firstSeen": 3.583,
+        "lastSeen": 3.583,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          3.583
+        ]
+      },
+      {
+        "code": "panel_out_of_canvas",
+        "severity": "info",
+        "time": 3.583,
+        "selector": "#rc-c1",
+        "message": "Painted panel extends outside the composition canvas.",
+        "rect": {
+          "left": -1217.8,
+          "top": 846.49,
+          "right": 1372.61,
+          "bottom": 960.35,
+          "width": 2590.41,
+          "height": 113.86
+        },
+        "containerSelector": "#root",
+        "text": "",
+        "fixHint": "Move the panel inward, or mark intentional off-canvas animation with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 1217.8
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/record.html",
+        "bbox": {
+          "x": -1217.8,
+          "y": 846.49,
+          "width": 2590.41,
+          "height": 113.86
+        },
+        "firstSeen": 3.583,
+        "lastSeen": 3.583,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          3.583
+        ]
+      },
+      {
+        "code": "panel_out_of_canvas",
+        "severity": "info",
+        "time": 3.583,
+        "selector": "#rc-c2",
+        "message": "Painted panel extends outside the composition canvas.",
+        "rect": {
+          "left": -1217.8,
+          "top": 960.35,
+          "right": 1372.61,
+          "bottom": 1074.22,
+          "width": 2590.41,
+          "height": 113.86
+        },
+        "containerSelector": "#root",
+        "text": "",
+        "fixHint": "Move the panel inward, or mark intentional off-canvas animation with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 1217.8
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/record.html",
+        "bbox": {
+          "x": -1217.8,
+          "y": 960.35,
+          "width": 2590.41,
+          "height": 113.86
+        },
+        "firstSeen": 3.583,
+        "lastSeen": 3.583,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          3.583
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 10.75,
+        "selector": "#rp-shot",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -1350.35,
+          "top": -184.4,
+          "right": 1549.81,
+          "bottom": 1446.94,
+          "width": 2900.16,
+          "height": 1631.34
+        },
+        "containerSelector": "#recap > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 1350.35,
+          "top": 184.4,
+          "bottom": 366.94
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/recap.html",
+        "bbox": {
+          "x": -1350.35,
+          "y": -184.4,
+          "width": 2900.16,
+          "height": 1631.34
+        },
+        "firstSeen": 10.75,
+        "lastSeen": 13.139,
+        "occurrences": 2,
+        "heldMs": 0,
+        "times": [
+          10.75,
+          13.139
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 15.528,
+        "selector": "#wh-shot",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -337.44,
+          "top": -97.07,
+          "right": 1923.84,
+          "bottom": 1174.9,
+          "width": 2261.28,
+          "height": 1271.97
+        },
+        "containerSelector": "#whisper > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 337.44,
+          "right": 3.84,
+          "top": 97.07,
+          "bottom": 94.9
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/whisper.html",
+        "bbox": {
+          "x": -337.44,
+          "y": -97.07,
+          "width": 2261.28,
+          "height": 1271.97
+        },
+        "firstSeen": 15.528,
+        "lastSeen": 15.528,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          15.528
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 17.917,
+        "selector": "#mc-shot",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -676.66,
+          "top": -188.76,
+          "right": 2361.74,
+          "bottom": 817.71,
+          "width": 3038.4,
+          "height": 1006.47
+        },
+        "containerSelector": "#mcp > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 676.66,
+          "right": 441.74,
+          "top": 188.76
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/mcp.html",
+        "bbox": {
+          "x": -676.66,
+          "y": -188.76,
+          "width": 3038.4,
+          "height": 1006.47
+        },
+        "firstSeen": 17.917,
+        "lastSeen": 17.917,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          17.917
+        ]
+      }
+    ],
+    "duration": 21.5,
+    "samples": [
+      1.194,
+      3.583,
+      5.972,
+      8.361,
+      10.75,
+      13.139,
+      15.528,
+      17.917,
+      20.306,
+      21.467
+    ],
+    "transitionSamples": [],
+    "transitionSamplesDropped": 0,
+    "tolerance": 2,
+    "totalIssueCount": 8,
+    "truncated": false,
+    "faceCheck": {
+      "ran": true,
+      "candidates": 0,
+      "faces": 0
+    }
+  },
+  "motion": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": false,
+    "samples": 0
+  },
+  "contrast": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": true,
+    "samples": [
+      1.194,
+      5.972,
+      10.75,
+      15.528,
+      20.306
+    ],
+    "checked": 65,
+    "passed": 65
+  },
+  "craft": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 3,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "first_frame_empty",
+        "severity": "warning",
+        "message": "Frame 0 shows only the background, and the first frame is the thumbnail on social players: have the title or key image already on screen at 0 s instead of entering from nothing; see references/review.md.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0
+      },
+      {
+        "code": "text_below_floor",
+        "severity": "warning",
+        "message": "Type floor is 28 px (2.6% of the 1080 px short side, what a phone can read) and 2 text elements stay under it for 0.5 s or more, the smallest \"SYS\" at 26 px: set reading text to at least 28 px, or put data-layout-ignore on text that is texture rather than reading; see references/look.md.",
+        "text": "SYS",
+        "selector": "#hk-meters > b:nth-of-type(1)",
+        "dataAttributes": {},
+        "sourceFile": "compositions/hook.html",
+        "bbox": {
+          "x": 1041.89,
+          "y": 311.2,
+          "width": 52.47,
+          "height": 34.62
+        },
+        "time": 0.125,
+        "times": [
+          0.125,
+          0.125
+        ],
+        "fontPx": 25.72,
+        "floorPx": 28,
+        "seconds": 2.75,
+        "elements": [
+          {
+            "selector": "#hk-meters > b:nth-of-type(1)",
+            "text": "SYS",
+            "fontPx": 25.72,
+            "time": 0.125,
+            "seconds": 2.75
+          },
+          {
+            "selector": "#hk-meters > b:nth-of-type(2)",
+            "text": "MIC",
+            "fontPx": 25.72,
+            "time": 0.125,
+            "seconds": 2.75
+          }
+        ]
+      },
+      {
+        "code": "text_below_floor",
+        "severity": "warning",
+        "message": "Type floor is 28 px (2.6% of the 1080 px short side, what a phone can read) and 40 text elements stay under it for 0.5 s or more, the smallest \"R\" at 25 px: set reading text to at least 28 px, or put data-layout-ignore on text that is texture rather than reading; see references/look.md.",
+        "text": "R",
+        "selector": "#wh-said > span:nth-of-type(2)",
+        "dataAttributes": {},
+        "sourceFile": "compositions/whisper.html",
+        "bbox": {
+          "x": 89.17,
+          "y": 257.91,
+          "width": 15.74,
+          "height": 29.19
+        },
+        "time": 14.125,
+        "times": [
+          14.125,
+          14.125,
+          14.125,
+          14.25,
+          14.25,
+          14.25,
+          14.25,
+          14.25,
+          14.375,
+          14.375,
+          14.375,
+          14.5,
+          14.5,
+          14.5,
+          14.5,
+          14.5,
+          14.625,
+          14.625,
+          14.625,
+          14.625,
+          14.75,
+          14.75,
+          14.75,
+          14.875,
+          14.875,
+          14.875,
+          14.875,
+          14.875,
+          15,
+          15,
+          15,
+          15,
+          15,
+          15.125,
+          15.125,
+          15.125,
+          15.25,
+          15.25,
+          15.25,
+          15.25
+        ],
+        "fontPx": 25.02,
+        "floorPx": 28,
+        "seconds": 2.375,
+        "elements": [
+          {
+            "selector": "#wh-said > span:nth-of-type(2)",
+            "text": "R",
+            "fontPx": 25.02,
+            "time": 14.125,
+            "seconds": 2.375
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(3)",
+            "text": "e",
+            "fontPx": 25.02,
+            "time": 14.125,
+            "seconds": 2.375
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(4)",
+            "text": "m",
+            "fontPx": 25.02,
+            "time": 14.125,
+            "seconds": 2.375
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(5)",
+            "text": "i",
+            "fontPx": 25.06,
+            "time": 14.25,
+            "seconds": 2.25
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(6)",
+            "text": "n",
+            "fontPx": 25.06,
+            "time": 14.25,
+            "seconds": 2.25
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(7)",
+            "text": "d",
+            "fontPx": 25.06,
+            "time": 14.25,
+            "seconds": 2.25
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(9)",
+            "text": "m",
+            "fontPx": 25.06,
+            "time": 14.25,
+            "seconds": 2.25
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(10)",
+            "text": "e",
+            "fontPx": 25.06,
+            "time": 14.25,
+            "seconds": 2.25
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(12)",
+            "text": "o",
+            "fontPx": 25.1,
+            "time": 14.375,
+            "seconds": 2.125
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(13)",
+            "text": "n",
+            "fontPx": 25.1,
+            "time": 14.375,
+            "seconds": 2.125
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(15)",
+            "text": "F",
+            "fontPx": 25.1,
+            "time": 14.375,
+            "seconds": 2.125
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(16)",
+            "text": "r",
+            "fontPx": 25.14,
+            "time": 14.5,
+            "seconds": 2
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(17)",
+            "text": "i",
+            "fontPx": 25.14,
+            "time": 14.5,
+            "seconds": 2
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(18)",
+            "text": "d",
+            "fontPx": 25.14,
+            "time": 14.5,
+            "seconds": 2
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(19)",
+            "text": "a",
+            "fontPx": 25.14,
+            "time": 14.5,
+            "seconds": 2
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(20)",
+            "text": "y",
+            "fontPx": 25.14,
+            "time": 14.5,
+            "seconds": 2
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(22)",
+            "text": "a",
+            "fontPx": 25.17,
+            "time": 14.625,
+            "seconds": 1.875
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(23)",
+            "text": "t",
+            "fontPx": 25.17,
+            "time": 14.625,
+            "seconds": 1.875
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(25)",
+            "text": "t",
+            "fontPx": 25.17,
+            "time": 14.625,
+            "seconds": 1.875
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(26)",
+            "text": "e",
+            "fontPx": 25.17,
+            "time": 14.625,
+            "seconds": 1.875
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(27)",
+            "text": "n",
+            "fontPx": 25.21,
+            "time": 14.75,
+            "seconds": 1.75
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(29)",
+            "text": "t",
+            "fontPx": 25.21,
+            "time": 14.75,
+            "seconds": 1.75
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(30)",
+            "text": "o",
+            "fontPx": 25.21,
+            "time": 14.75,
+            "seconds": 1.75
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(32)",
+            "text": "s",
+            "fontPx": 25.25,
+            "time": 14.875,
+            "seconds": 1.625
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(33)",
+            "text": "e",
+            "fontPx": 25.25,
+            "time": 14.875,
+            "seconds": 1.625
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(34)",
+            "text": "n",
+            "fontPx": 25.25,
+            "time": 14.875,
+            "seconds": 1.625
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(35)",
+            "text": "d",
+            "fontPx": 25.25,
+            "time": 14.875,
+            "seconds": 1.625
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(37)",
+            "text": "A",
+            "fontPx": 25.25,
+            "time": 14.875,
+            "seconds": 1.625
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(38)",
+            "text": "n",
+            "fontPx": 25.29,
+            "time": 15,
+            "seconds": 1.5
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(39)",
+            "text": "n",
+            "fontPx": 25.29,
+            "time": 15,
+            "seconds": 1.5
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(40)",
+            "text": "a",
+            "fontPx": 25.29,
+            "time": 15,
+            "seconds": 1.5
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(42)",
+            "text": "t",
+            "fontPx": 25.29,
+            "time": 15,
+            "seconds": 1.5
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(43)",
+            "text": "h",
+            "fontPx": 25.29,
+            "time": 15,
+            "seconds": 1.5
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(44)",
+            "text": "e",
+            "fontPx": 25.32,
+            "time": 15.125,
+            "seconds": 1.375
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(46)",
+            "text": "p",
+            "fontPx": 25.32,
+            "time": 15.125,
+            "seconds": 1.375
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(47)",
+            "text": "h",
+            "fontPx": 25.32,
+            "time": 15.125,
+            "seconds": 1.375
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(48)",
+            "text": "o",
+            "fontPx": 25.36,
+            "time": 15.25,
+            "seconds": 1.25
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(49)",
+            "text": "t",
+            "fontPx": 25.36,
+            "time": 15.25,
+            "seconds": 1.25
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(50)",
+            "text": "o",
+            "fontPx": 25.36,
+            "time": 15.25,
+            "seconds": 1.25
+          },
+          {
+            "selector": "#wh-said > span:nth-of-type(51)",
+            "text": "s",
+            "fontPx": 25.36,
+            "time": 15.25,
+            "seconds": 1.25
+          }
+        ]
+      }
+    ],
+    "enabled": true,
+    "step": 0.125,
+    "samples": 172
+  },
+  "audio": {
+    "ok": false,
+    "errorCount": 10,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/music/happy-beats-business-moves-vol-1-by-ende-dot-app.mp3 cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#music",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "timeRange": [
+          0,
+          21.5
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      },
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/sfx/impact/impactSoft_medium_001.ogg cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#sfx-00",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0.033,
+        "timeRange": [
+          0.033,
+          0.213
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      },
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/sfx/interface/drop_001.ogg cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#sfx-01",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 4.033,
+        "timeRange": [
+          4.033,
+          4.143000000000001
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      },
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/sfx/interface/drop_002.ogg cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#sfx-02",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 5.033,
+        "timeRange": [
+          5.033,
+          5.223000000000001
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      },
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/sfx/interface/drop_003.ogg cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#sfx-03",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 6.033,
+        "timeRange": [
+          6.033,
+          6.223000000000001
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      },
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/sfx/impact/impactSoft_medium_003.ogg cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#sfx-04",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 8.033,
+        "timeRange": [
+          8.033,
+          8.173
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      },
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/sfx/ui/mouseclick1.ogg cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#sfx-05",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 12,
+        "timeRange": [
+          12,
+          12.06
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      },
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/sfx/interface/drop_002.ogg cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#sfx-25",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 15.533,
+        "timeRange": [
+          15.533,
+          15.722999999999999
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      },
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/sfx/ui/mouseclick1.ogg cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#sfx-26",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 17,
+        "timeRange": [
+          17,
+          17.06
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      },
+      {
+        "code": "audio_source_unreadable",
+        "severity": "error",
+        "message": "assets/sfx/interface/bong_001.ogg cannot be read as audio ([FFmpeg] ffprobe not found. Please install FFmpeg.), so the render's audio mix fails and the render stops.",
+        "selector": "#sfx-27",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 18.533,
+        "timeRange": [
+          18.533,
+          18.653000000000002
+        ],
+        "fixHint": "Point src at a file with an audio track, or re-export this one."
+      }
+    ]
+  },
+  "hdr": {
+    "autoPromotion": null,
+    "inspection": "available"
+  },
+  "snapshots": {
+    "enabled": false,
+    "files": [],
+    "times": [],
+    "findingFiles": []
+  }
+}

@@ -277,6 +277,28 @@ def test_no_op_off_macos(monkeypatch, platform):
     assert st["whisper"] == st["record"] == "off"            # the UI shows the window-only hint for both
 
 
+def test_available_asks_the_linker_not_the_disk(monkeypatch):
+    """Since macOS 11 the system's frameworks are not files: before 6.2 this check kept the menu-bar item and the global
+    hot keys off on every current Mac."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    loaded = []
+
+    def cdll(path):
+        loaded.append(path)
+        if "Missing" in path:
+            raise OSError("image not found")
+    monkeypatch.setattr(hotkeys.ctypes, "CDLL", cdll)
+    monkeypatch.setattr(hotkeys.os.path, "exists", lambda p: False)
+    hotkeys._loads.cache_clear()
+    try:
+        assert hotkeys.available() is True and hotkeys.available() is True
+        assert loaded == [hotkeys.CARBON]
+        monkeypatch.setattr(hotkeys, "CARBON", "/System/Library/Frameworks/Missing.framework/Missing")
+        assert hotkeys.available() is False
+    finally:
+        hotkeys._loads.cache_clear()
+
+
 def test_built_menu_json_has_both_languages():
     import os
     path = os.path.join(hotkeys.ROOT, "static", "app", "menu.json")

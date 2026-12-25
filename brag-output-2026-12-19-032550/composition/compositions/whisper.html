@@ -1,0 +1,61 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    .cap-band { position: absolute; left: 0; right: 0; bottom: 0; height: 300px;
+      background: linear-gradient(to top, rgba(5,5,6,.96) 0%, rgba(5,5,6,.85) 45%, rgba(5,5,6,0) 100%); }
+    .cap { position: absolute; left: 120px; right: 120px; bottom: 92px; color: #EDEDEA; font: 700 64px/1.08 "Inter", sans-serif;
+      letter-spacing: -0.03em; }
+    .cap span { display: inline-block; white-space: pre; }
+    .shot { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; }
+    .shot img { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; display: block; }
+    .cursor { position: absolute; left: 0; top: 0; width: 44px; height: 44px; }
+    .cover { position: absolute; background: #0E0E10; }
+    #wh-said { position: absolute; left: 281px; top: 246px; width: 726px; color: #EDEDEA;
+      font: 400 18px/1.5 "Inter", sans-serif; white-space: nowrap; }
+    #wh-said span { opacity: 0; }
+    #wh-caret { display: inline-block; width: 2px; height: 20px; background: #EDEDEA; vertical-align: -4px; margin-left: 1px; }
+    .key-press { position: absolute; border-radius: 8px; background: rgba(237,237,234,.18); opacity: 0; }
+    #wh-after { clip-path: inset(0 0 0 986px); opacity: 0; }
+    #wh-glow { position: absolute; border-radius: 10px; box-shadow: 0 0 0 2px rgba(237,237,234,.55); opacity: 0; }
+  </style>
+  <div id="root" data-composition-id="whisper" data-width="1920" data-height="1080">
+    <div class="shot" id="wh-shot"><img src="assets/ui/whisper-before.png" alt="">
+      <div class="shot" id="wh-after"><img src="assets/ui/whisper-after.png" alt=""></div>
+      <div class="key-press" id="wh-k0" style="left:281px;top:191px;width:43.640625px;height:42px"></div><div class="key-press" id="wh-k1" style="left:348.59375px;top:191px;width:82px;height:42px"></div>
+      <div id="wh-said"><span>«</span><span>R</span><span>e</span><span>m</span><span>i</span><span>n</span><span>d</span><span>&nbsp;</span><span>m</span><span>e</span><span>&nbsp;</span><span>o</span><span>n</span><span>&nbsp;</span><span>F</span><span>r</span><span>i</span><span>d</span><span>a</span><span>y</span><span>&nbsp;</span><span>a</span><span>t</span><span>&nbsp;</span><span>t</span><span>e</span><span>n</span><span>&nbsp;</span><span>t</span><span>o</span><span>&nbsp;</span><span>s</span><span>e</span><span>n</span><span>d</span><span>&nbsp;</span><span>A</span><span>n</span><span>n</span><span>a</span><span>&nbsp;</span><span>t</span><span>h</span><span>e</span><span>&nbsp;</span><span>p</span><span>h</span><span>o</span><span>t</span><span>o</span><span>s</span><span>»</span><i id="wh-caret"></i></div>
+      <div id="wh-glow" style="left:1001px;top:331.1875px;width:562px;height:78px"></div>
+    </div>
+    <div class="cap-band"></div>
+    <div class="cap" id="wh-cap"><span>A </span><span>voice </span><span>inbox.</span></div>
+  </div>
+  <script>
+    (() => {
+    // camera: the CSS-px rect r of the 1600×900 shot lands centred on (cx, cy) at s video px per CSS px
+    const cam = (r, s, cx, cy) => ({ x: cx - s * (r[0] + r[2] / 2), y: cy - s * (r[1] + r[3] / 2), scale: s });
+    const at = (c, px, py) => ({ x: c.x + c.scale * px, y: c.y + c.scale * py });
+    // a caption: word by word, blur to sharp, 0.07 s apart
+    const caption = (tl, sel, t) => tl.fromTo(sel + " span", { opacity: 0, filter: "blur(8px)" },
+      { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out", stagger: 0.07 }, t);
+    const tl = gsap.timeline({ paused: true });
+    // close on the voice panel while it listens, then across to the inbox as the reminder lands
+    const voice = cam([260, 170, 708, 264], 2.0, 960, 430);
+    const inbox = cam([988, 170, 588, 413.375], 1.72, 960, 450);
+    tl.set("#wh-shot", { transformOrigin: "0 0", ...voice }, 0);
+    tl.fromTo("#wh-shot", { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.25, ease: "power2.out" }, 0);
+    tl.to("#wh-shot", { ...inbox, duration: 0.45, ease: "power3.inOut" }, 1.8);
+    // ⌥ then Space, pressed on the beat   // beat-grid: video 13.5, 14.0
+    [0, 1].forEach(i => { tl.set("#wh-k" + i, { opacity: 1 }, 0.0 + 0.5 * i); tl.set("#wh-k" + i, { opacity: 0 }, 0.14 + 0.5 * i); });
+    // the words as they are said, a letter at a time
+    const letters = document.querySelectorAll("#wh-said span");
+    letters.forEach((el, i) => tl.set(el, { opacity: 1 }, 0.5 + 1.1999999999999993 * (i + 1) / letters.length));
+    for (let b = 0; b < 6; b++) tl.set("#wh-caret", { opacity: b % 2 ? 0 : 1 }, 0.5 + b * 0.25);
+    tl.set("#wh-caret", { opacity: 0 }, 1.85);
+    // the reminder drops into the inbox at video 15.5
+    tl.fromTo("#wh-after", { opacity: 0 }, { opacity: 1, duration: 0.18, ease: "power2.out" }, 2.15);
+    tl.fromTo("#wh-glow", { opacity: 0 }, { opacity: 1, duration: 0.15 }, 2.15);
+    tl.to("#wh-glow", { opacity: 0, duration: 0.45, ease: "power2.in" }, 2.5);
+    caption(tl, "#wh-cap", 0.25);
+    window.__timelines["whisper"] = tl;
+    })();
+  </script>
+</template>

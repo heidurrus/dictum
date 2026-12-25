@@ -1,6 +1,7 @@
 <script>
   // First run (5.0 C8, prototype-v5 onboarding()): six steps, full screen, instead of the shell. Every step is saved, so a
   // restart resumes where it stopped; "Пропустить" or the last step marks it done for good (#/onboarding reopens it).
+  import AppMark from "../components/AppMark.svelte";
   import Icon from "../components/Icon.svelte";
   import PanelArt from "../components/PanelArt.svelte";
   import { api } from "../lib/api.js";
@@ -162,14 +163,7 @@
 
 <div class="onb" data-step={step}>
   <header class="onb-top">
-    <span class="mark" aria-hidden="true">
-      <svg width="20" height="12" viewBox="144 300 736 420">
-        <g stroke="currentColor" stroke-width="84" stroke-linecap="round" fill="none">
-          <line x1="208" y1="424" x2="208" y2="600"/><line x1="304" y1="352" x2="304" y2="672"/><line x1="400" y1="388" x2="400" y2="636"/>
-          <line x1="496" y1="416" x2="816" y2="416"/><line x1="496" y1="512" x2="816" y2="512"/><line x1="496" y1="608" x2="816" y2="608"/>
-        </g>
-      </svg>
-    </span>
+    <AppMark size={32} />
     <b>{t("app.name")}</b><span class="t3">· {t("onb.top")}</span>
     <div class="steps" role="progressbar" aria-valuemin="1" aria-valuemax={STEPS} aria-valuenow={step}
          aria-label={t("onb.progress", { n: step, total: STEPS })}>
@@ -355,7 +349,6 @@
 <style>
   .onb { position: fixed; inset: 0; background: var(--bg); color: var(--text); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; z-index: 50; }
   .onb-top { display: flex; align-items: center; gap: 12px; padding: 20px 28px; }
-  .mark { width: 32px; height: 32px; border-radius: 10px; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; flex: none; }
   .steps { margin-left: auto; display: flex; gap: 6px; }
   .steps i { width: 28px; height: 4px; border-radius: 2px; background: var(--surface-4); transition: background .2s; }
   .steps i.on { background: var(--primary); }

@@ -106,11 +106,15 @@
   {/each}
 </div>
 
-{#if status?.supported}<!-- the menu-bar item exists on macOS only (core/hotkeys.available); hidden on Windows -->
+{#if status?.supported}<!-- the menu-bar item and the robot exist on macOS only (core/hotkeys.available); hidden on Windows -->
 <div class="setcard card-m menubar">
   <label class="row">
     <span class="l"><b>{t("set.k.menubar")}</b><small>{t("set.k.menubar_d")}</small></span>
     <input type="checkbox" class="switch" checked={s.menubar} onchange={e => save({ menubar: e.currentTarget.checked })} aria-label={t("set.k.menubar")} />
+  </label>
+  <label class="row">
+    <span class="l"><b>{t("set.k.overlay")}</b><small>{t("set.k.overlay_d")}</small></span>
+    <input type="checkbox" class="switch" checked={s.overlay} onchange={e => save({ overlay: e.currentTarget.checked })} aria-label={t("set.k.overlay")} />
   </label>
 </div>
 {/if}

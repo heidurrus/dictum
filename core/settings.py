@@ -26,6 +26,7 @@ DEFAULTS = {
     "live_transcription": True,        # transcript on the meeting page while recording (5.0 C4.1)
     "silence_stop_minutes": 10,        # stop the recording after this much silence; 0 = never (5.0 C4.3)
     "menubar": True,                   # the macOS menu-bar item (5.0 C7, core/hotkeys.py)
+    "overlay": True,                   # macOS: the robot on the screen while the window is minimised (6.2, core/overlay.py)
     "consent_reminder": True,          # ask for the participants' consent once per session before recording
     "recap_style": "brief",            # the recap style a meeting opens with until one is chosen there (5.0 C9)
     "notes_style": "standard",         # "standard" | "concise": how much a recap says (5.0 C9)
@@ -195,7 +196,7 @@ def save_settings(updates):
         if key == "hotkeys":
             data[key] = _hotkeys(data[key], value)
             continue
-        if key in ("live_transcription", "menubar", "consent_reminder"):
+        if key in ("live_transcription", "menubar", "overlay", "consent_reminder"):
             data[key] = value is True or str(value).strip().lower() in ("true", "1", "yes", "on")
             continue
         if key == "silence_stop_minutes":

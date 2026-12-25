@@ -14,6 +14,7 @@
   // a bottom bar with the sections only.
   import { keyOf } from "../lib/keys.js";
   import Icon from "./Icon.svelte";
+  import AppMark from "./AppMark.svelte";
   import MeetingLang from "./MeetingLang.svelte";
   import { api } from "../lib/api.js";
   import { app, t, go, currentProject, switchProject, loadProjects, restoreProject, toast, saveOptions } from "../lib/state.svelte.js";
@@ -173,12 +174,7 @@
 <aside class="side" aria-label={t("shell.rail")}>
   <div class="top">
     <div class="brand">
-      <svg width="20" height="12" viewBox="144 300 736 420" aria-hidden="true">
-        <g stroke="currentColor" stroke-width="84" stroke-linecap="round" fill="none">
-          <line x1="208" y1="424" x2="208" y2="600"/><line x1="304" y1="352" x2="304" y2="672"/><line x1="400" y1="388" x2="400" y2="636"/>
-          <line x1="496" y1="416" x2="816" y2="416"/><line x1="496" y1="512" x2="816" y2="512"/><line x1="496" y1="608" x2="816" y2="608"/>
-        </g>
-      </svg>
+      <AppMark size={20} />
       <span>{t("app.name")}</span>
     </div>
     <div class="proj-wrap" bind:this={wrap}>
@@ -352,7 +348,6 @@
   .top { display: flex; flex-direction: column; gap: 8px; }
   /* one axis for every row: a 20 px icon slot from x 24 (the bar's 12 + the row's 12), the text from x 54 */
   .brand { display: flex; align-items: center; gap: 10px; padding: 0 12px; min-height: 32px; font: 600 15px/1 var(--font); }
-  .brand svg { flex: none; }
   .proj-wrap { position: relative; }
   .proj { width: 100%; justify-content: space-between; padding: 0 10px 0 11px; color: var(--text-2); }
   .pname { display: flex; align-items: center; gap: 10px; min-width: 0; }

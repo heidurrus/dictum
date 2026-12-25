@@ -1,0 +1,10 @@
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("../assets/fonts/InterVariable.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap;
+  src: url("../assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Doto"; font-style: normal; font-weight: 100 900; font-display: block;
+  src: url("../assets/fonts/doto-latin-wght-normal.woff2") format("woff2"); }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; }
+body { font: 400 13px/18px "Inter", -apple-system, BlinkMacSystemFont, sans-serif; color: #EDEDEA;
+  -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; cursor: default; }

@@ -25,6 +25,11 @@ class DesktopApi:
         path = self._ask_folder()
         return {"path": path} if path else {"cancelled": True}
 
+    def bring_forward(self):
+        """Show the window: something the overlay started needs an answer there (the consent question, an error)."""
+        from core import hotkeys
+        return {"ok": hotkeys.bring_forward()}
+
     def open_in_browser(self):
         webbrowser.open(self._base)
 

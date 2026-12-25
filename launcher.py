@@ -173,9 +173,9 @@ def open_window_or_browser(browser_mode, url):
         window = webview.create_window(APP_TITLE, url, width=1200, height=820, min_size=(800, 600),
                                        js_api=DesktopApi(url, pywebview_asker(webview),
                                                          ask_folder=pywebview_folder_asker(webview)))
-        # macOS: the menu-bar item and the global hot keys, set up on the main thread once the GUI loop runs.
+        # macOS: the menu-bar item, the global hot keys and the overlay, set up on the main thread once the GUI loop runs.
         from core import hotkeys
-        extra = (hotkeys.desktop_start, (window,)) if hotkeys.available() else ()
+        extra = (hotkeys.desktop_start, (window, url)) if hotkeys.available() else ()
         webview.start(*extra, private_mode=False, storage_path=storage)  # blocks until the window closes
     except Exception as e:
         # e.g. WebView2 runtime missing on an older Windows 10: fall back to the browser
