@@ -1,5 +1,17 @@
 # Changelog
 
+## 6.2.0 (2026-12-22)
+
+Minimise Dictum, and Dictum himself comes out: the little robot recorder sits on your call's window and keeps you company (macOS).
+
+- **The robot on the screen.** While the window is minimised (or hidden with ⌘H) he sits on the top edge of the front window, or stands at the bottom of the screen when there is no room above it. Over a full-screen app only his eyes look out from the lower edge until you point at him.
+- **He shows what is going on.** Recording: a hand at the ear, and the wave on his face moves with the real sound. Paused: he covers his ears. Two quiet minutes: he dozes off, with the countdown to the auto-stop. Transcribing: he writes it down, and holds up the sheet when it is ready.
+- **He is also the controls.** The red button starts and stops; the plate beside him has the time, both levels, pause and stop. A microphone that delivers nothing is said there.
+- **Whisper without the window.** With him on the screen ⌥Space no longer brings Dictum forward: the words show beside him, then what was heard, with "Сохранить".
+- **Move him.** Drag him anywhere: let go, he falls to the nearest edge below. When the window he sits on moves, he rides along; when it closes, he falls. Clicks beside him go to the window underneath. Double click opens Dictum, right click has the menu.
+- Settings → Hot keys → **"Диктум на экране"** turns him off.
+- **Fixed: the menu-bar icon and the global ⌥Space were missing on current macOS.** Dictum looked for a system library on the disk, where macOS has not kept it since version 11, and took the Mac for one that can't have them.
+
 ## 6.1.0 (2026-12-19)
 
 Dictum looks like a little recorder now: one dark theme, a side bar with the record button, and the meeting's recap next to its transcript.

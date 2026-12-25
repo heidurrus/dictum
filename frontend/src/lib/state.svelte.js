@@ -155,6 +155,9 @@ export function undoLast() {
   return true;
 }
 
+// The desktop window, when it is minimised and something needs an answer in it (core/desktop_api.py).
+export function bringForward() { window.pywebview?.api?.bring_forward?.(); }
+
 export function toast(message, { action, onAction, kind = "info", ms } = {}) {
   ms = ms ?? (action ? 10000 : 6000);
   if (action) ms = Math.max(ms, 10000);

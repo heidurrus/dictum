@@ -4,7 +4,7 @@
 // until "Сохранить").
 import { api } from "./api.js";
 import { cap, micName } from "./capture.svelte.js";
-import { app, t, toast, asrModelFor, projectAsrLang } from "./state.svelte.js";
+import { app, t, toast, bringForward, asrModelFor, projectAsrLang } from "./state.svelte.js";
 
 export const wh = $state({
   state: "idle",            // idle | listening | processing | result
@@ -37,6 +37,17 @@ export async function startWhisper() {
   clearInterval(poll);
   poll = setInterval(tick, 300);
 }
+
+// Started from the robot on the screen (or ⌥Space while he is there): the window comes only when something is wrong.
+export async function whisperQuietly() {
+  if (wh.state === "listening") return stopWhisper();
+  if (wh.state === "processing") return;
+  await startWhisper();
+  if (wh.error) bringForward();
+}
+
+// The timers of a minimised window are slow: the overlay asks for a look when the capture has stopped by itself.
+export function whisperTick() { if (wh.state === "listening") tick(); }
 
 async function tick() {
   if (wh.state !== "listening") { clearInterval(poll); return; }
@@ -78,6 +89,7 @@ export function toggleWhisper() {
 }
 
 export function cancelWhisper() {
+  if (wh.state === "result") api("/api/whispers/record/dismiss", { method: "POST" }).catch(() => {});
   Object.assign(wh, { state: "idle", text: "", result: null, items: [], error: "" });
 }
 

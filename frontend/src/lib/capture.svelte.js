@@ -4,7 +4,7 @@ import { api, pollJob } from "./api.js";
 import { DesktopRecorder, BrowserRecorder, listMicrophones } from "./recorder.js";
 import { fmtDate, isTranscriptFile } from "./format.js";
 import { notify } from "./notify.js";
-import { app, t, go, loadSources, toast, rememberSource, asrModelFor, projectAsrLang } from "./state.svelte.js";
+import { app, t, go, loadSources, toast, bringForward, rememberSource, asrModelFor, projectAsrLang } from "./state.svelte.js";
 
 export const cap = $state({
   uploading: false, error: "",
@@ -121,6 +121,13 @@ export function recordFromShell() {
   if (cap.recording) return;
   askThenRecord();
 }
+// Started from the robot on the screen: the window stays minimised, unless the consent question or an error needs it.
+export async function recordQuietly() {
+  if (cap.recording) return;
+  if (app.settings?.consent_reminder !== false && !consented()) { cap.consentAsk = true; bringForward(); return; }
+  await startRecording();
+  if (cap.recError) bringForward();
+}
 export function confirmConsent() {
   cap.consentAsk = false;
   try { sessionStorage.setItem("wb.consent", "1"); } catch (_) { /* private mode */ }
@@ -205,6 +212,9 @@ export async function togglePause() {
     cap.paused = !!body.paused;
   } catch (err) { toast(err.message, { kind: "danger" }); }
 }
+
+// For the overlay: it asks for a state, not for a switch, so a second click changes nothing.
+export function pauseRecording(on) { if (cap.recording && cap.paused !== on) togglePause(); }
 
 export async function stopRecording() {
   clearInterval(timer);

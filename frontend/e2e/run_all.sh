@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/../.." || exit 1
 [ -n "$LC_ALL$LC_CTYPE$LANG" ] || export LC_ALL=C.UTF-8      # Chrome reads the Russian file names
 PY=${1:-python3}; [ $# -gt 0 ] && shift
-[ $# -gt 0 ] || set -- smoke meetings meeting session language whisper skills settings onboarding layout
+[ $# -gt 0 ] || set -- smoke meetings meeting session language whisper skills settings onboarding layout overlay
 port=5410; failed=""
 for suite in "$@"; do
   port=$((port + 1)); data=$(mktemp -d); onb=""; [ "$suite" = onboarding ] && onb=1

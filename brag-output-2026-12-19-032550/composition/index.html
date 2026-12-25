@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="assets/vendor/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: "Doto"; src: url("assets/fonts/doto.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+      :root { --ground: #050506; --ink: #EDEDEA; --ink-2: #A3A29C; --rec: #FF453A; --font-display: "Inter", sans-serif; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--ground); }
+      #root { width: 100%; height: 100%; position: relative; font-family: var(--font-display); }
+      #stage { position: absolute; inset: 0; background-color: #050506;
+        background-image: radial-gradient(rgba(237,237,234,.07) 1.5px, transparent 2px); background-size: 8px 8px; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="21.5" data-width="1920" data-height="1080">
+      <div id="stage"></div>
+      <div id="hook" data-composition-id="hook" data-composition-src="compositions/hook.html" data-start="0.0" data-duration="3.0" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="record" data-composition-id="record" data-composition-src="compositions/record.html" data-start="3.0" data-duration="4.5" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="private" data-composition-id="private" data-composition-src="compositions/private.html" data-start="7.5" data-duration="2.5" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="recap" data-composition-id="recap" data-composition-src="compositions/recap.html" data-start="10.0" data-duration="3.5" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="whisper" data-composition-id="whisper" data-composition-src="compositions/whisper.html" data-start="13.5" data-duration="3.0" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="mcp" data-composition-id="mcp" data-composition-src="compositions/mcp.html" data-start="16.5" data-duration="2.0" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="outro" data-composition-id="outro" data-composition-src="compositions/outro.html" data-start="18.5" data-duration="3.0" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <audio id="music" class="clip" data-start="0" data-duration="21.5" data-media-start="15.02" data-volume="0.36"
+             data-fade-out="1.0" data-track-index="10" src="assets/music/happy-beats-business-moves-vol-1-by-ende-dot-app.mp3"></audio>
+      <audio id="sfx-00" class="clip" data-start="0.033" data-duration="0.18" data-track-index="11" data-volume="0.6" src="assets/sfx/impact/impactSoft_medium_001.ogg"></audio>
+      <audio id="sfx-01" class="clip" data-start="4.033" data-duration="0.11" data-track-index="11" data-volume="0.45" src="assets/sfx/interface/drop_001.ogg"></audio>
+      <audio id="sfx-02" class="clip" data-start="5.033" data-duration="0.19" data-track-index="11" data-volume="0.45" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="sfx-03" class="clip" data-start="6.033" data-duration="0.19" data-track-index="11" data-volume="0.45" src="assets/sfx/interface/drop_003.ogg"></audio>
+      <audio id="sfx-04" class="clip" data-start="8.033" data-duration="0.14" data-track-index="11" data-volume="0.8" src="assets/sfx/impact/impactSoft_medium_003.ogg"></audio>
+      <audio id="sfx-05" class="clip" data-start="12.000" data-duration="0.06" data-track-index="11" data-volume="0.85" src="assets/sfx/ui/mouseclick1.ogg"></audio>
+      <audio id="sfx-06" class="clip" data-start="13.533" data-duration="0.25" data-track-index="11" data-volume="0.6" src="assets/sfx/keyboard/keypress-003.wav"></audio>
+      <audio id="sfx-07" class="clip" data-start="14.033" data-duration="0.25" data-track-index="11" data-volume="0.6" src="assets/sfx/keyboard/keypress-022.wav"></audio>
+      <audio id="sfx-08" class="clip" data-start="14.056" data-duration="0.25" data-track-index="12" data-volume="0.3" src="assets/sfx/keyboard/keypress-007.wav"></audio>
+      <audio id="sfx-09" class="clip" data-start="14.126" data-duration="0.25" data-track-index="13" data-volume="0.3" src="assets/sfx/keyboard/keypress-018.wav"></audio>
+      <audio id="sfx-10" class="clip" data-start="14.195" data-duration="0.25" data-track-index="14" data-volume="0.3" src="assets/sfx/keyboard/keypress-030.wav"></audio>
+      <audio id="sfx-11" class="clip" data-start="14.264" data-duration="0.25" data-track-index="15" data-volume="0.3" src="assets/sfx/keyboard/keypress-011.wav"></audio>
+      <audio id="sfx-12" class="clip" data-start="14.333" data-duration="0.25" data-track-index="11" data-volume="0.3" src="assets/sfx/keyboard/keypress-022.wav"></audio>
+      <audio id="sfx-13" class="clip" data-start="14.403" data-duration="0.25" data-track-index="12" data-volume="0.3" src="assets/sfx/keyboard/keypress-003.wav"></audio>
+      <audio id="sfx-14" class="clip" data-start="14.472" data-duration="0.25" data-track-index="13" data-volume="0.3" src="assets/sfx/keyboard/keypress-014.wav"></audio>
+      <audio id="sfx-15" class="clip" data-start="14.541" data-duration="0.25" data-track-index="14" data-volume="0.3" src="assets/sfx/keyboard/keypress-026.wav"></audio>
+      <audio id="sfx-16" class="clip" data-start="14.610" data-duration="0.25" data-track-index="11" data-volume="0.3" src="assets/sfx/keyboard/keypress-007.wav"></audio>
+      <audio id="sfx-17" class="clip" data-start="14.679" data-duration="0.25" data-track-index="12" data-volume="0.3" src="assets/sfx/keyboard/keypress-018.wav"></audio>
+      <audio id="sfx-18" class="clip" data-start="14.749" data-duration="0.25" data-track-index="13" data-volume="0.3" src="assets/sfx/keyboard/keypress-030.wav"></audio>
+      <audio id="sfx-19" class="clip" data-start="14.818" data-duration="0.25" data-track-index="14" data-volume="0.3" src="assets/sfx/keyboard/keypress-011.wav"></audio>
+      <audio id="sfx-20" class="clip" data-start="14.887" data-duration="0.25" data-track-index="11" data-volume="0.3" src="assets/sfx/keyboard/keypress-022.wav"></audio>
+      <audio id="sfx-21" class="clip" data-start="14.956" data-duration="0.25" data-track-index="12" data-volume="0.3" src="assets/sfx/keyboard/keypress-003.wav"></audio>
+      <audio id="sfx-22" class="clip" data-start="15.026" data-duration="0.25" data-track-index="13" data-volume="0.3" src="assets/sfx/keyboard/keypress-014.wav"></audio>
+      <audio id="sfx-23" class="clip" data-start="15.095" data-duration="0.25" data-track-index="14" data-volume="0.3" src="assets/sfx/keyboard/keypress-026.wav"></audio>
+      <audio id="sfx-24" class="clip" data-start="15.164" data-duration="0.25" data-track-index="11" data-volume="0.3" src="assets/sfx/keyboard/keypress-007.wav"></audio>
+      <audio id="sfx-25" class="clip" data-start="15.683" data-duration="0.19" data-track-index="11" data-volume="0.6" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="sfx-26" class="clip" data-start="17.000" data-duration="0.06" data-track-index="11" data-volume="0.85" src="assets/sfx/ui/mouseclick1.ogg"></audio>
+      <audio id="sfx-27" class="clip" data-start="18.533" data-duration="0.12" data-track-index="11" data-volume="0.5" src="assets/sfx/interface/bong_001.ogg"></audio>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

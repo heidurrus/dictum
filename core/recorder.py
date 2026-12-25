@@ -15,6 +15,7 @@ tests can use fakes.
 A source is a callable ``source(stop_event)`` returning an iterable of 1-D
 int16 numpy arrays; it must end the iteration once ``stop_event`` is set.
 """
+import math
 import os
 import threading
 import time
@@ -102,6 +103,17 @@ def last_silence(audio, rate=SAMPLE_RATE, window=0.02, rel_threshold=0.1, min_ga
     return None
 
 
+QUIET_PEAK = 4                 # int16: a working microphone's own noise is above this even in a silent room
+
+
+def level_of(chunk):
+    """How loud a chunk is, 0..1 (-55 to -10 dBFS), for the level meters."""
+    if not len(chunk):
+        return 0.0
+    rms = float(np.sqrt(np.mean(np.asarray(chunk, dtype=np.float32) ** 2)))
+    return 0.0 if rms < 1 else min(1.0, max(0.0, (20 * math.log10(rms / 32768) + 55) / 45))
+
+
 def wav_peak(path, block_frames=SAMPLE_RATE * 10):
     """Largest absolute sample in a mono 16-bit WAV (0 = completely silent), read in blocks."""
     peak = 0
@@ -183,7 +195,7 @@ class DualChannelRecorder:
             self._stop = threading.Event()
             self._paused = threading.Event()
             self._pauses = []
-            self._channels = {name: {"frames": 0, "error": None, "path": None} for name in CHANNELS}
+            self._channels = {name: {"frames": 0, "error": None, "path": None, "level": 0.0, "heard": 0} for name in CHANNELS}
             self._threads = []
             self._started_at = self._clock()
         for name in CHANNELS:
@@ -209,6 +221,7 @@ class DualChannelRecorder:
                     chunk = np.zeros(len(chunk), dtype=np.int16)
                 writer.write(chunk)
                 self._channels[name]["frames"] = writer.frames
+                self._meter(name, chunk)
                 if self._stop.is_set():
                     break
         except Exception as e:  # device unplugged, permission denied, driver error…
@@ -216,6 +229,22 @@ class DualChannelRecorder:
         finally:
             if writer is not None:
                 writer.close()
+
+    def _meter(self, name, chunk):
+        """The level, and the frame at which the channel last delivered anything but digital silence. The audio is on
+        disk already; nothing here can stop the capture."""
+        c = self._channels[name]
+        try:
+            c["level"] = level_of(chunk)
+            if self._paused.is_set() or (len(chunk) and int(np.abs(chunk.astype(np.int32)).max()) > QUIET_PEAK):
+                c["heard"] = c["frames"]
+        except Exception:
+            c["level"] = 0.0
+
+    def levels(self):
+        """For the overlay: {channel: {level 0..1, silent: seconds of digital silence, error}}. Lock-free."""
+        return {n: {"level": 0.0 if c["error"] else c.get("level", 0.0), "error": c["error"],
+                    "silent": (c["frames"] - c.get("heard", 0)) / self._samplerate} for n, c in list(self._channels.items())}
 
     def _position(self):
         """Seconds of audio written so far (the longest channel): where a pause starts or ends."""

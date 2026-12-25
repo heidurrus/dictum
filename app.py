@@ -27,7 +27,7 @@ from core import audio_devices, live as live_mod, macos_audio, mcp_connect, sett
 from core.summarize import SummaryError
 from core import notes as meeting_notes, summarize as summarize_mod
 from core import whisper as whisper_mod
-from core import hotkeys as hotkeys_mod
+from core import hotkeys as hotkeys_mod, overlay as overlay_mod
 from core import discover, permissions, skills
 from core import local_llm, paths as paths_mod, usage as usage_mod
 from core.llm import for_project, language_rule, model_name
@@ -98,7 +98,7 @@ _active_tap = None  # macOS system-audio tap while recording
 # the silence watch (C4.3); the start request's transcription options and UI language (auto-stop uses them), and
 # why the last recording stopped when it was not the Stop button.
 _session = {"source_id": None, "live": None, "silence": None, "opts": None, "lang": "ru",
-            "stopped": None}
+            "stopped": None, "finishing": False}
 IS_DESKTOP = False
 
 # Formats that need ffmpeg conversion to WAV before the speech model can read them
@@ -261,6 +261,7 @@ def run_job(job_id, audio_path, model_name, diarize, device, source_id, channels
         jobs.fail(job_id, error)
     else:
         jobs.finish(job_id, result)
+    _overlay_news.update(mode="error" if error is not None else "done", source_id=source_id)
 
 
 # Recordings keep the microphone (the user, label "BA" in the data) and system audio (everyone else)
@@ -603,6 +604,7 @@ def desktop_record_start():
         lang = data.get("lang") if data.get("lang") in AUTO_STOP_TEXT else "ru"
         _session.update(source_id=source["id"], live=None, silence=None, opts=opts, lang=lang,
                         stopped=None)
+        overlay_forget()
         try:
             _session["live"] = _start_live(source, folder, opts, _recorder)
         except Exception:               # live mode is a convenience: the recording runs without it
@@ -660,6 +662,15 @@ def desktop_record_keep():
 
 
 def _finish_recording(opts, title=None, expect_source=None):
+    """_stop_and_save, and the overlay knows that it is still busy while the files are being finalised."""
+    _session["finishing"] = True
+    try:
+        return _stop_and_save(opts, title, expect_source)
+    finally:
+        _session["finishing"] = False
+
+
+def _stop_and_save(opts, title=None, expect_source=None):
     """The Stop path, shared by the Stop button and the auto-stop on silence: stop the recorder and the live
     helpers, finalise the meeting's source (mic.wav / sys.wav stay where they were written, a mixed WAV is made
     for playback) and, given transcription options, start the full transcription, which replaces the live
@@ -902,9 +913,24 @@ def api_whispers_save():
     try:
         items = [{**i, "due_at": _due_value(i)} for i in d.get("items") or [] if isinstance(i, dict)]
         rows = library.add_whispers(items, d.get("transcript"), audio)
+        _whisper_handled(audio)
     except (StoreError, ValueError, TypeError) as e:
         return jsonify({"error": str(e)}), 400
     return jsonify({"items": [_whisper_payload(w) for w in rows], "open": library.open_whispers()})
+
+
+def _whisper_handled(audio=None):
+    """The last whisper was saved or turned down: the overlay stops showing it."""
+    cap = _whisper.get("capture")
+    if cap is not None and not cap.recording and (audio is None or cap.audio_file == audio):
+        _whisper["handled"] = cap.id
+
+
+@app.route("/api/whispers/record/dismiss", methods=["POST"])
+def api_whisper_dismiss():
+    """What was heard is not wanted. Nothing was saved; the audio stays."""
+    _whisper_handled()
+    return jsonify({"ok": True})
 
 
 @app.route("/api/whispers")
@@ -952,6 +978,52 @@ def _busy_state():
 
 
 hotkeys_mod.set_state_source(_busy_state)
+
+# ── Диктум on the screen (6.2, core/overlay.py) ──
+_overlay_news = {"mode": None, "source_id": None}      # the last transcription that ended, until it was opened or dismissed
+OVERLAY_QUIET_AFTER = 120       # seconds of silence before he dozes off, as on the meeting page (Meeting.svelte HINT_AFTER)
+OVERLAY_MIC_DEAD_AFTER = 60
+
+
+def overlay_forget():
+    _overlay_news.update(mode=None, source_id=None)
+
+
+def overlay_state():
+    """What the robot shows, the most pressing thing first: the recording, a whisper, a running job, the last result.
+    Read several times a second on the overlay's thread, so it takes no recorder lock."""
+    rec = _recorder
+    if rec is not None and rec.recording:
+        levels = rec.levels()
+        mic, other = levels.get("mic") or {}, levels.get("sys") or {}
+        out = {"mode": "pause" if rec.paused else "rec", "elapsed": int(rec.status()["elapsed"]), "source_id": _session["source_id"]}
+        if rec.paused:
+            return out
+        watch = _session.get("silence")
+        if watch is not None and watch.silent >= OVERLAY_QUIET_AFTER and watch.limit > watch.silent:
+            return {**out, "mode": "quiet", "left": int(watch.limit - watch.silent)}
+        return {**out, "mic": round(mic.get("level") or 0, 2), "sys": round(other.get("level") or 0, 2),
+                "mic_error": bool(mic.get("error")), "mic_quiet": not mic.get("error") and mic.get("silent", 0) >= OVERLAY_MIC_DEAD_AFTER}
+    cap = _whisper.get("capture")
+    if cap is not None and cap.id != _whisper.get("handled"):
+        if cap.recording:
+            return {"mode": "whisper", "text": cap.words.text}
+        if cap.finished is None and cap.result is not None and cap.result.get("mic"):
+            return {"mode": "parse"}
+        items = (cap.finished or {}).get("items")
+        if items:
+            return {"mode": "caught", "items": [{k: i.get(k) for k in ("kind", "title", "text", "due_at")} for i in items]}
+    if _session.get("finishing"):
+        return {"mode": "work", "progress": 0}
+    job = next((j for j in jobs.active() if j.get("kind") in ("transcribe", "summarize") and not j.get("stop")), None)
+    if job is not None:
+        return {"mode": "work", "progress": job.get("progress") or 0, "job": job["id"], "what": job["kind"]}
+    if _overlay_news["mode"]:
+        return dict(_overlay_news)
+    return {"mode": "idle"}
+
+
+overlay_mod.set_state_source(overlay_state)
 
 
 @app.route("/api/ui-lang", methods=["POST"])
@@ -1035,6 +1107,7 @@ def _settings_payload():
         "live_transcription": prefs["live_transcription"],
         "silence_stop_minutes": prefs["silence_stop_minutes"],
         "menubar": prefs["menubar"],
+        "overlay": prefs["overlay"],
         "consent_reminder": prefs["consent_reminder"],
         "recap_style": prefs["recap_style"],
         "notes_style": prefs["notes_style"],
@@ -1055,7 +1128,7 @@ def save_settings():
     data = request.get_json(silent=True) or {}
     prefs = {k: data[k] for k in ("llm_provider", "claude_model", "local_model", "hotkeys",
                                  "live_transcription",
-                                 "silence_stop_minutes", "menubar", "consent_reminder", "recap_style",
+                                 "silence_stop_minutes", "menubar", "overlay", "consent_reminder", "recap_style",
                                  "notes_style") if k in data}
     try:
         if prefs:

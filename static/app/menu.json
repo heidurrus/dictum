@@ -1,5 +1,8 @@
 {
  "ru": {
+  "menu.ov_open": "Открыть Dictum",
+  "menu.ov_hide": "Спрятать до следующего раза",
+  "menu.ov_off": "Больше не показывать",
   "menu.whisper": "Шепнуть",
   "menu.record": "Записать встречу",
   "menu.stop_whisper": "Остановить",
@@ -8,6 +11,9 @@
   "menu.quit": "Выйти"
  },
  "en": {
+  "menu.ov_open": "Open Dictum",
+  "menu.ov_hide": "Hide until next time",
+  "menu.ov_off": "Don't show again",
   "menu.whisper": "Whisper",
   "menu.record": "Record a meeting",
   "menu.stop_whisper": "Stop",

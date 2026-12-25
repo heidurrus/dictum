@@ -301,6 +301,12 @@ def fake_site():
 app_module.app.add_url_rule("/__fake/site", "fake_site", fake_site, methods=["POST"])
 
 
+# What the robot on the screen is told (6.2, e2e/overlay.mjs plays the part of the macOS panel).
+app_module.app.add_url_rule("/__fake/overlay", "fake_overlay", lambda: app_module.jsonify(app_module.overlay_state()))
+app_module.app.add_url_rule("/__fake/overlay/forget", "fake_overlay_forget",
+                            lambda: app_module.jsonify(app_module.overlay_forget()), methods=["POST"])
+
+
 if __name__ == "__main__":
     app_module.start_background()               # the reminder check, as the launcher starts it
     app_module.app.run(host="127.0.0.1", port=int(sys.argv[1]) if len(sys.argv) > 1 else 5098, threaded=True)

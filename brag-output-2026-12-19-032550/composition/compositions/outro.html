@@ -1,0 +1,39 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    .cap-band { position: absolute; left: 0; right: 0; bottom: 0; height: 300px;
+      background: linear-gradient(to top, rgba(5,5,6,.96) 0%, rgba(5,5,6,.85) 45%, rgba(5,5,6,0) 100%); }
+    .cap { position: absolute; left: 120px; right: 120px; bottom: 92px; color: #EDEDEA; font: 700 64px/1.08 "Inter", sans-serif;
+      letter-spacing: -0.03em; }
+    .cap span { display: inline-block; white-space: pre; }
+    .shot { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; }
+    .shot img { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; display: block; }
+    .cursor { position: absolute; left: 0; top: 0; width: 44px; height: 44px; }
+    .cover { position: absolute; background: #0E0E10; }
+    #ou-wrap { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    #ou-icon { width: 260px; height: 260px; filter: drop-shadow(0 30px 70px rgba(0,0,0,.65)); }
+    #ou-name { margin-top: 34px; font: 700 132px/1 "Inter", sans-serif; letter-spacing: -0.045em; color: #EDEDEA; }
+    #ou-line { margin-top: 30px; font: 500 28px "JetBrains Mono", monospace; letter-spacing: .2em; color: #A3A29C; }
+    #ou-url { margin-top: 40px; font: 700 42px "Inter", sans-serif; color: #EDEDEA; padding: 16px 40px; border: 2px solid #303035; border-radius: 999px; }
+  </style>
+  <div id="root" data-composition-id="outro" data-width="1920" data-height="1080">
+    <div id="ou-wrap"><img id="ou-icon" src="assets/ui/dictum-icon.svg" alt="">
+      <div id="ou-name">Dictum</div><div id="ou-line">FREE · MAC &amp; WINDOWS · OPEN SOURCE</div><div id="ou-url">getdictum.app</div></div>
+  </div>
+  <script>
+    (() => {
+    // camera: the CSS-px rect r of the 1600×900 shot lands centred on (cx, cy) at s video px per CSS px
+    const cam = (r, s, cx, cy) => ({ x: cx - s * (r[0] + r[2] / 2), y: cy - s * (r[1] + r[3] / 2), scale: s });
+    const at = (c, px, py) => ({ x: c.x + c.scale * px, y: c.y + c.scale * py });
+    // a caption: word by word, blur to sharp, 0.07 s apart
+    const caption = (tl, sel, t) => tl.fromTo(sel + " span", { opacity: 0, filter: "blur(8px)" },
+      { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out", stagger: 0.07 }, t);
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#ou-icon", { opacity: 0, scale: 0.55 }, { opacity: 1, scale: 1, duration: 0.6, ease: "back.out(1.6)" }, 0);
+    tl.fromTo("#ou-name", { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.25);
+    tl.fromTo("#ou-line", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.5);
+    tl.fromTo("#ou-url", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.75);
+    window.__timelines["outro"] = tl;
+    })();
+  </script>
+</template>

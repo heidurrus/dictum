@@ -1,0 +1,52 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; }
+    .cap-band { position: absolute; left: 0; right: 0; bottom: 0; height: 300px;
+      background: linear-gradient(to top, rgba(5,5,6,.96) 0%, rgba(5,5,6,.85) 45%, rgba(5,5,6,0) 100%); }
+    .cap { position: absolute; left: 120px; right: 120px; bottom: 92px; color: #EDEDEA; font: 700 64px/1.08 "Inter", sans-serif;
+      letter-spacing: -0.03em; }
+    .cap span { display: inline-block; white-space: pre; }
+    .shot { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; }
+    .shot img { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; display: block; }
+    .cursor { position: absolute; left: 0; top: 0; width: 44px; height: 44px; }
+    .cover { position: absolute; background: #0E0E10; }
+  </style>
+  <div id="root" data-composition-id="recap" data-width="1920" data-height="1080">
+    <div class="shot" id="rp-shot"><img src="assets/ui/meeting-brief.png" alt=""><div class="cover" id="rp-b0" style="left:1233px;top:270.1875px;width:326px;height:24px"></div><div class="cover" id="rp-b1" style="left:1233px;top:296.1875px;width:326px;height:28px"></div><div class="cover" id="rp-b2" style="left:1233px;top:332.1875px;width:326px;height:52px"></div><div class="cover" id="rp-b3" style="left:1233px;top:392.1875px;width:326px;height:28px"></div><div class="cover" id="rp-b4" style="left:1233px;top:436.1875px;width:326px;height:24px"></div><div class="cover" id="rp-b5" style="left:1233px;top:462.1875px;width:326px;height:52px"></div>
+      <div class="shot" id="rp-act" style="opacity:0"><img src="assets/ui/meeting-actions.png" alt=""><div class="cover" id="rp-a0" style="left:1233px;top:272.1875px;width:326px;height:73px"></div><div class="cover" id="rp-a1" style="left:1233px;top:345.1875px;width:326px;height:73px"></div><div class="cover" id="rp-a2" style="left:1233px;top:418.1875px;width:326px;height:49px"></div></div></div>
+    <svg class="cursor" id="rp-cur" viewBox="0 0 26 26"><path d="M3 2.5v19.2l5.1-4.6 3.4 7.4 3.3-1.5-3.3-7.2 6.9-.3z" fill="#fff" stroke="#0B0B0C" stroke-width="1.4" stroke-linejoin="round"/></svg>
+    <div class="cap-band"></div>
+    <div class="cap" id="rp-cap"><span>The </span><span>meeting, </span><span>in </span><span>three </span><span>shapes.</span></div>
+  </div>
+  <script>
+    (() => {
+    // camera: the CSS-px rect r of the 1600×900 shot lands centred on (cx, cy) at s video px per CSS px
+    const cam = (r, s, cx, cy) => ({ x: cx - s * (r[0] + r[2] / 2), y: cy - s * (r[1] + r[3] / 2), scale: s });
+    const at = (c, px, py) => ({ x: c.x + c.scale * px, y: c.y + c.scale * py });
+    // a caption: word by word, blur to sharp, 0.07 s apart
+    const caption = (tl, sel, t) => tl.fromTo(sel + " span", { opacity: 0, filter: "blur(8px)" },
+      { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out", stagger: 0.07 }, t);
+    const tl = gsap.timeline({ paused: true });
+    const view = cam([1216, 190, 360, 320], 2.0, 1180, 460);
+    const end = cam([1216, 190, 360, 320], 2.06, 1180, 460);
+    tl.set("#rp-shot", { transformOrigin: "0 0", ...view }, 0);
+    tl.fromTo("#rp-shot", { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.25, ease: "power2.out" }, 0);
+    tl.to("#rp-shot", { ...end, duration: 3.5, ease: "none" }, 0);
+    // the brief, point by point on the half beats, then held   // beat-grid: video 10.25 … 11.5
+    [0, 1, 2, 3, 4, 5].forEach(i => tl.fromTo("#rp-b" + i, { opacity: 1 }, { opacity: 0, duration: 0.2, ease: "power2.out" }, 0.25 + 0.25 * i));
+    // the cursor to Actions, the click on the strong beat at video 12.0   // beat-locked: 12.0
+    const tab = [1383.75, 227.1875, 47, 29];
+    const p = at(end, tab[0] + tab[2] / 2, tab[1] + tab[3] / 2);
+    tl.fromTo("#rp-cur", { x: p.x + 380, y: p.y + 420, opacity: 0 }, { x: p.x - 6, y: p.y - 4, opacity: 1, duration: 0.55, ease: "power3.inOut" }, 1.4);
+    tl.to("#rp-cur", { scale: 0.82, duration: 0.06, ease: "power2.out" }, 1.97);
+    tl.to("#rp-cur", { scale: 1, duration: 0.12, ease: "power2.out" }, 2.05);
+    // match cut on the click: the Actions recap comes in slightly large and settles
+    tl.set("#rp-act", { opacity: 1 }, 2.0);
+    tl.fromTo("#rp-act", { scale: 1.012, transformOrigin: "1400px 240px" }, { scale: 1, duration: 0.3, ease: "power3.out" }, 2.0);
+    [0, 1, 2].forEach(i => tl.fromTo("#rp-a" + i, { opacity: 1 }, { opacity: 0, duration: 0.2, ease: "power2.out" }, 2.1 + 0.22 * i));
+    tl.to("#rp-cur", { opacity: 0, duration: 0.2 }, 3.0);
+    caption(tl, "#rp-cap", 0.25);
+    window.__timelines["recap"] = tl;
+    })();
+  </script>
+</template>

@@ -17,6 +17,7 @@ itself and waits for the result. Any failure is logged and the app keeps running
 On Windows (and in browser mode) nothing here runs: `available()` is false and the window-level keys still work.
 """
 import ctypes
+import functools
 import json
 import logging
 import os
@@ -97,9 +98,20 @@ def window_only(combo):
     return mask == CMD and code not in FUNCTION_KEYS.values()
 
 
+@functools.lru_cache(maxsize=None)
+def _loads(path):
+    """Whether a system library is there. It has to be loaded to know: since macOS 11 the system's libraries live in
+    the linker's cache and not on the disk, so os.path.exists() says no to every one of them."""
+    try:
+        ctypes.CDLL(path)
+        return True
+    except OSError:
+        return False
+
+
 def available():
-    """True where global hot keys and the menu-bar item can exist: macOS with Carbon present."""
-    return sys.platform == "darwin" and os.path.exists(CARBON)
+    """True where global hot keys, the menu-bar item and the overlay can exist: macOS with Carbon present."""
+    return sys.platform == "darwin" and _loads(CARBON)
 
 
 # ── Carbon (ctypes) ──────────────────────────────────────────────────────────
@@ -243,7 +255,8 @@ class HotKeys:
 
 MENU_JSON = os.path.join(ROOT, "static", "app", "menu.json")   # menu.* from i18n.js, written by the vite build
 _FALLBACK = {"menu.whisper": "Whisper", "menu.record": "Record a meeting", "menu.stop_record": "Stop recording",
-             "menu.stop_whisper": "Stop", "menu.show": "Show Dictum", "menu.quit": "Quit"}
+             "menu.stop_whisper": "Stop", "menu.show": "Show Dictum", "menu.quit": "Quit",
+             "menu.ov_open": "Open Dictum", "menu.ov_hide": "Hide until next time", "menu.ov_off": "Don't show again"}
 _menu_cache = {}
 
 
@@ -431,8 +444,12 @@ def _system_lang():
         return "en"
 
 
-def page_js(action):
-    return f"window.dispatchEvent(new CustomEvent('dictum:hotkey', {{detail: {{action: {json.dumps(action)}}}}}))"
+def page_js(action, **detail):
+    return f"window.dispatchEvent(new CustomEvent('dictum:hotkey', {{detail: {json.dumps({'action': action, **detail})}}}))"
+
+
+# With the overlay on the screen (core/overlay.py) a recording or a whisper starts and stops there: the window stays minimised.
+QUIET = {"record": "record_quiet", "whisper": "whisper_quiet", "record_stop": "record_stop"}
 
 
 class Controller:
@@ -446,6 +463,7 @@ class Controller:
         self.menubar = menubar or MenuBar(self.on_menu)
         self.prefs = {}
         self.busy = _no_state()
+        self.overlay = None
         self._stop = threading.Event()
 
     # main thread
@@ -468,6 +486,8 @@ class Controller:
                 log.exception("Global hot keys unavailable")
         self.prefs = prefs
         self.refresh_menu()
+        if self.overlay is not None:
+            self.overlay.enabled = prefs.get("overlay", True) is not False
 
     def refresh_menu(self):
         try:
@@ -485,7 +505,7 @@ class Controller:
 
     # Carbon / menu callbacks (main thread): the window work goes to a worker thread
     def on_action(self, action):
-        self.spawn(lambda: self.bring_forward(action))
+        self.spawn(lambda: self.deliver(action))
 
     def on_menu(self, key):
         if key == "quit":
@@ -493,12 +513,25 @@ class Controller:
         elif key == "show":
             self.spawn(lambda: self.bring_forward(None))
         elif key == "record" and self.busy.get("recording"):
-            self.spawn(lambda: self.bring_forward("record_stop"))
+            self.spawn(lambda: self.deliver("record_stop"))
         elif key in ACTIONS:
-            self.spawn(lambda: self.bring_forward(key))
+            self.spawn(lambda: self.deliver(key))
 
     # worker thread
-    def bring_forward(self, action):
+    def deliver(self, action):
+        if self.overlay is not None and self.overlay.visible:
+            self.tell(QUIET[action])
+        else:
+            self.bring_forward(action)
+
+    def tell(self, action, **detail):
+        """Send an action to the page as it is, minimised or not."""
+        try:
+            self.window.evaluate_js(page_js(action, **detail))
+        except Exception:
+            log.exception("Could not tell the page about %s", action)
+
+    def bring_forward(self, action, **detail):
         for name in ("restore", "show"):
             try:
                 getattr(self.window, name)()
@@ -506,10 +539,7 @@ class Controller:
                 log.exception("window.%s failed", name)
         self.call_main(_activate)
         if action:
-            try:
-                self.window.evaluate_js(page_js(action))
-            except Exception:
-                log.exception("Could not tell the page about %s", action)
+            self.tell(action, **detail)
 
     def quit(self):
         """The same path as closing the window: webview.start returns and the launcher shuts the server down
@@ -558,7 +588,32 @@ def start(window, call_main, **kw):
     return _controller
 
 
-def desktop_start(window):
+def bring_forward():
+    """Show the app's window (core/desktop_api.py). False when there is no controller (off macOS, browser mode)."""
+    ctl = _controller
+    if ctl is None:
+        return False
+    ctl.bring_forward(None)
+    return True
+
+
+def _start_overlay(ctl, window, url):
+    from core import overlay, settings as settings_mod
+
+    def forget():
+        app_module = sys.modules.get("app")
+        if app_module is not None:
+            app_module.overlay_forget()
+
+    def lang():
+        return _ui_lang["lang"] or _system_lang()
+
+    ctl.overlay = overlay.start(url, window, tell=ctl.tell, forward=ctl.bring_forward, lang=lang, strings=lambda: menu_strings(lang()),
+                                forget=forget, turn_off=lambda: settings_mod.save_settings({"overlay": False}),
+                                enabled=settings_mod.load_settings().get("overlay", True) is not False)
+
+
+def desktop_start(window, url=None):
     """Given to webview.start: runs on pywebview's thread once the GUI loop is up."""
     if not available():
         return
@@ -569,6 +624,12 @@ def desktop_start(window):
             threading.Thread(target=ctl.poll, daemon=True).start()
     except Exception:
         log.exception("Menu bar and global hot keys unavailable")
+        return
+    if ctl is not None and url:
+        try:
+            _start_overlay(ctl, window, url)
+        except Exception:
+            log.exception("The overlay is unavailable")
 
 
 def set_ui_lang(lang):

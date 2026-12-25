@@ -14,10 +14,10 @@
   import { onb, loadOnboarding } from "./lib/onboarding.svelte.js";
   import { api, setProgressTranslator, setLangSource, setJobStartedHook } from "./lib/api.js";
   import { actionFor } from "./lib/hotkeys.js";
-  import { cap, recordFromShell, stopRecording } from "./lib/capture.svelte.js";
-  import { toggleWhisper } from "./lib/whisper.svelte.js";
+  import { cap, recordFromShell, recordQuietly, pauseRecording, stopRecording } from "./lib/capture.svelte.js";
+  import { toggleWhisper, stopWhisper, saveWhisper, cancelWhisper, whisperQuietly, whisperTick } from "./lib/whisper.svelte.js";
   import { progressText } from "./lib/progress.js";
-  import { app, t, go, loadProjects, loadSources, setLang, undoLast, toggleInspector, jobsTick, noteAsrModels } from "./lib/state.svelte.js";
+  import { app, t, go, loadProjects, loadSources, setLang, undoLast, toggleInspector, jobsTick, noteAsrModels, toast, bringForward } from "./lib/state.svelte.js";
 
   let ready = $state(false);
   let error = $state("");
@@ -64,12 +64,27 @@
   }
   // macOS: the global hot keys and the menu-bar item (core/hotkeys.py) bring the window forward and send their
   // action here; the same handlers as the keys, plus "record_stop" from the menu while a meeting records.
+  // The robot on the screen (6.2, core/overlay.py) sends the rest while this window is minimised.
+  const OVERLAY = {
+    record_quiet: () => recordQuietly(),
+    pause: () => pauseRecording(true),
+    resume: () => pauseRecording(false),
+    keep: () => api("/desktop-record/keep", { method: "POST" }).catch(() => {}),
+    whisper_quiet: () => { go("/whisper"); whisperQuietly(); },
+    whisper_stop: () => stopWhisper(),
+    whisper_save: () => saveWhisper().catch(err => { toast(err.message, { kind: "danger" }); bringForward(); }),
+    whisper_drop: () => cancelWhisper(),
+    cancel_job: d => d.job && api(`/api/jobs/${d.job}/cancel`, { method: "POST" }).catch(() => {}),
+    open_meeting: d => d.id && go(`/meeting/${d.id}`),
+    poke: () => whisperTick(),
+  };
   function onGlobalAction(e) {
     if (onboarding) return;
     const action = e.detail?.action;
     if (action === "whisper") { go("/whisper"); toggleWhisper(); }
     else if (action === "record") recordFromShell();
     else if (action === "record_stop" && cap.recording) stopRecording();
+    else if (OVERLAY[action]) OVERLAY[action](e.detail);
   }
   $effect(() => {
     window.addEventListener("dictum:hotkey", onGlobalAction);
